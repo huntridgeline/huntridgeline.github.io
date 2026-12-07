@@ -17,7 +17,8 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.match(normKey(e.request.url)).then(hit => hit || fetch(e.request)));
     return;
   }
-  e.respondWith(fetch(e.request).then(res => {
+  // no-cache: always ask GitHub for the newest copy instead of a copy the phone saved up to 10 minutes ago
+  e.respondWith(fetch(e.request, {cache: 'no-cache'}).then(res => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
     return res;
   }).catch(() => caches.match(e.request, {ignoreSearch: true})));
