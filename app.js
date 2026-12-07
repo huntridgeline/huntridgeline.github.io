@@ -181,7 +181,11 @@ $('btn3d').onclick = () => set3d($('btn3d').getAttribute('aria-pressed') !== 'tr
 
 /* ---------- parcels: Regrid vector tiles or ArcGIS layer ---------- */
 const pcfg = store.get('parcel', {src:'nys', token:'', url:'', owner:''});
-const parcelUrl = () => pcfg.src === 'nys' ? NYS_PARCELS + '/1' : pcfg.src === 'arcgis' ? pcfg.url : '';
+// NY State moved its public parcel service; try the new home first, then copies of it.
+const NYS_PARCEL_LAYERS = ['https://nysgeohub.ny.gov/arcgis/rest/services/Parcels/NYS_Tax_Parcels_Public/FeatureServer/1',
+  'https://services6.arcgis.com/EbVsqZ18sv1kVJ3k/arcgis/rest/services/NYS_Tax_Parcels_Public/FeatureServer/1', NYS_PARCELS + '/1'];
+let nysIdx = store.get('nysIdx', 0) % NYS_PARCEL_LAYERS.length;
+const parcelUrl = () => pcfg.src === 'nys' ? NYS_PARCEL_LAYERS[nysIdx] : pcfg.src === 'arcgis' ? pcfg.url : '';
 const ownerField = () => pcfg.src === 'nys' ? 'PRIMARY_OWNER' : pcfg.owner;
 function showParcelCfg() {
   const src = document.querySelector('input[name=psrc]:checked')?.value;
@@ -213,11 +217,13 @@ function setupParcels() {
 }
 /* County parcel services that aren't in the free NYS layer. The browser finds the parcel layer on its own. */
 const COUNTY_SERVICES = [
-  {name:'Saratoga County', url:'https://spatialags.vhb.com/arcgis/rest/services/29820_Saratoga/NY_County_Saratoga/MapServer', test:[-73.6, 43.1], status:'Connecting…'},
+  {name:'Saratoga County', url:'https://spatialags.vhb.com/arcgis/rest/services/29820_Saratoga/NY_County_Saratoga/MapServer', test:[-73.6, 43.1], status:'Connecting…',
+    // if the county's host renames or moves the service, look it up in the server's list
+    find:{root:'https://spatialags.vhb.com/arcgis/rest/services', match:/saratoga/i}},
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -255,13 +261,30 @@ async function countyRaster(c, i, L, j, why) {
   map.addLayer({id:'cty' + i, type:'raster', source:'cty' + i, layout:{visibility: prefs.par ? 'visible' : 'none'}}, 'arc-fill');
   renderStatus();
 }
+// List the map services on a county's server (and inside folders whose name matches), newest names first.
+async function findServices({root, match}) {
+  const out = [], get = async u => { try { return await (await fetch(`${u}?f=json`)).json(); } catch { return {}; } };
+  const top = await get(root);
+  const add = list => (list || []).filter(s => match.test(s.name) && /MapServer|FeatureServer/.test(s.type)).forEach(s => out.push(`${root}/${s.name}/${s.type}`));
+  add(top.services);
+  for (const f of (top.folders || []).filter(f => match.test(f))) add((await get(`${root}/${f}`)).services);
+  return [...new Set(out)];
+}
 async function discoverCounty(c, i) {
+  const remembered = store.get('found:' + c.name, null);
+  if (remembered && remembered !== c.url) c.alt = [remembered, ...(c.alt || [])];
   try {
     // try the county's main address, then any backup addresses
     let j = null, lastErr = null;
     for (const u of [c.url, ...(c.alt || [])]) {
       try { const r = await (await fetch(`${u}?f=json`)).json(); if (r.error) throw new Error(r.error.message); if (r.layers?.some(l => /parcel/i.test(l.name))) { c.url = u; j = r; break; } lastErr = new Error('no parcel layer'); }
       catch (e) { lastErr = e; }
+    }
+    if (!j && c.find) {
+      for (const u of await findServices(c.find)) {
+        try { const r = await (await fetch(`${u}?f=json`)).json(); if (!r.error && r.layers?.some(l => /parcel/i.test(l.name))) { c.url = u; j = r; store.set('found:' + c.name, u); break; } }
+        catch (e) { lastErr = e; }
+      }
     }
     if (!j) throw lastErr || new Error('no response');
     if (j.error) throw new Error(j.error.message);
@@ -347,6 +370,8 @@ async function loadArcParcels() {
   map.getSource('arcParcels').setData({type:'FeatureCollection', features: feats});
   const err = results.find((r, i) => r.status === 'rejected' && urls[i] === parcelUrl() && r.reason.name !== 'AbortError');
   if (err && pcfg.src !== 'nys') toast('Parcel layer error: ' + err.reason.message);
+  // state service down at this address? try the next copy on the next map move
+  if (err && pcfg.src === 'nys') { nysIdx = (nysIdx + 1) % NYS_PARCEL_LAYERS.length; store.set('nysIdx', nysIdx); }
 }
 map.on('moveend', loadArcParcels);
 
@@ -1534,6 +1559,8 @@ function startup() {
   loadSavedParcels().then(() => { renderOff(); if (offline) setOffline(true); });
   countyReady = Promise.all(COUNTY_SERVICES.map(discoverCounty));
   if (store.get('3d', false)) set3d(true);
+  // a county server that was down at startup gets tried again every 2 minutes
+  setInterval(() => COUNTY_SERVICES.forEach((c, i) => { if (!c.mode && /not reachable/.test(c.status) && !offline) discoverCounty(c, i); }), 120e3);
   if (!pcfg.src) toast('Tip: open Layers to connect parcel owner data');
 }
 map.on('style.load', startup);
