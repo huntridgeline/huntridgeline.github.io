@@ -55,6 +55,8 @@ h3{margin:18px 0 8px;font-size:13px;color:var(--mute);font-weight:600}
 .row input{width:20px;height:20px;accent-color:var(--orange)}
 .sw{width:22px;height:14px;border-radius:3px;flex:none}
 .sw.pub{background:rgba(63,174,90,.55);border:2px solid var(--pub)}
+.sw.wmu{background:transparent;border:2px dashed #e0457b}
+.linkbtn{background:none;border:0;padding:0 4px;min-height:0;color:var(--orange);font-weight:700;text-decoration:underline}
 .sw.dec{background:rgba(255,140,0,.45);border:2px solid #ff8c00}
 .sw.cov{background:rgba(120,160,255,.4);border:2px solid #7aa0ff}
 .sw.par{border:2px solid var(--par)}

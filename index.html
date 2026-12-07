@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ridgeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=27">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=27">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=28">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=28">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ridgeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=27">
+<link rel="stylesheet" href="style.css?v=28">
 </head>
 <body>
 <div id="map"></div>
@@ -55,6 +55,7 @@
 </div>
 <div id="addHint" class="hint" hidden>Tap the map to drop a pin · <button id="cancelAdd">Cancel</button></div>
 <div id="chips" class="chips">
+<button id="wmuBtn" class="windbtn" title="Wildlife Management Unit" hidden><svg viewBox="0 0 24 24" class="sunic"><path d="M12 22s7-7.2 7-12a7 7 0 1 0-14 0c0 4.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg><span id="wmuTxt">WMU</span></button>
 <button id="seasonBtn" class="windbtn seasonbtn" title="Hunting seasons"><svg viewBox="0 0 24 24" class="sunic"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span id="seasonTxt">Seasons</span></button>
 <button id="sunBtn" class="windbtn sunbtn" title="Sunrise and sunset"><svg viewBox="0 0 24 24" class="sunic"><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 4v3M4.9 9.9l2.1 2.1M19.1 9.9 17 12M2 14h2M20 14h2"/></svg><span id="sunTxt">Sun…</span></button>
 <div class="chiprow"><button id="windBtn" class="windbtn" title="Wind"><span id="windArrow" class="warrow"><svg viewBox="0 0 24 24"><path d="M12 2l6 18-6-4-6 4z" fill="currentColor"/></svg></span><span id="windTxt">Wind…</span></button>
@@ -75,6 +76,7 @@
   <h3>Overlays</h3>
   <label class="row"><input type="checkbox" id="ovPublic" checked><span class="sw pub"></span>Public land (PAD‑US)</label>
   <label class="row"><input type="checkbox" id="ovDec" checked><span class="sw dec"></span>NY DEC state land (State Forests, WMAs)</label>
+  <label class="row"><input type="checkbox" id="ovWmu"><span class="sw wmu"></span>Hunting zones (WMU lines)</label>
   <label class="row"><input type="checkbox" id="ovParcels" checked><span class="sw par"></span>Show all property lines (off = tap to outline)</label>
   <label class="row"><input type="checkbox" id="ovCov"><span class="sw cov"></span>NY counties with owner data</label>
   <label class="row"><input type="checkbox" id="ovScent" checked><span class="sw sc"></span>Scent cones from stands (wind)</label>
@@ -150,7 +152,7 @@
     <button type="button" data-zone="S">Southern Zone</button>
     <button type="button" data-zone="N">Northern Zone</button>
   </div>
-  <p class="note">Saratoga and Washington counties have land in both zones. Your zone depends on the Wildlife Management Unit (WMU) you hunt in; DEC's Hunt Planner map shows it.</p>
+  <div id="seasonWmu"></div>
   <div id="seasonNow"></div>
   <div id="seasonList"></div>
   <p class="note legal">Dates from NYS DEC for 2026–27. Later years follow DEC's usual pattern and are marked <b>expected</b> until DEC posts them. Always check the current DEC regulations guide before you hunt. Some seasons only apply in certain WMUs.</p>
@@ -210,6 +212,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=27"></script>
+<script src="app.js?v=28"></script>
 </body>
 </html>

@@ -10,6 +10,7 @@ let offline = !navigator.onLine;
 // New York State: free tax parcels (counties that allow public sharing) and DEC state lands
 const NYS_PARCELS = 'https://gisservices.its.ny.gov/arcgis/rest/services/NYS_Tax_Parcels_Public/MapServer';
 const NYS_DEC = 'https://gisservices.dec.ny.gov/arcgis/rest/services/reference/MapServer';
+const NYS_WMU = 'https://gisservices.dec.ny.gov/arcgis/rest/services/dil/dil_land_activities/MapServer'; // layer 4 = Wildlife Management Units
 const exportUrl = (base, layers) => `${base}/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&dpi=96&f=image${layers ? '&layers=' + layers : ''}`;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -54,6 +55,7 @@ const map = new maplibregl.Map({
       roads: raster([ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'], ''),
       padus: {type:'raster', tileSize:256, minzoom:6, attribution:'Public land: USGS PAD-US',
         tiles:[PADUS + '/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&dpi=96&f=image']},
+      wmu: {type:'raster', tileSize:256, minzoom:6, attribution:'WMUs: NYS DEC', tiles:[exportUrl(NYS_WMU, 'show:4')]},
       dec: {type:'raster', tileSize:256, minzoom:7, attribution:'State land: NYS DEC', tiles:[exportUrl(NYS_DEC, 'show:2')]},
       nyscov: {type:'raster', tileSize:256, maxzoom:12, attribution:'Parcels: NYS ITS Geospatial Services', tiles:[exportUrl(NYS_PARCELS, 'show:0')]},
       terrain: {type:'raster-dem', tiles:[TERRARIUM], encoding:'terrarium', tileSize:256, maxzoom:15, attribution:'Elevation: Mapzen/AWS Terrain Tiles'},
@@ -79,6 +81,7 @@ const map = new maplibregl.Map({
         paint:{'hillshade-exaggeration':0.6, 'hillshade-shadow-color':'#1b1b1b', 'hillshade-highlight-color':'#ffffff'}},
       {id:'padus', type:'raster', source:'padus', paint:{'raster-opacity':0.55}},
       {id:'dec', type:'raster', source:'dec', paint:{'raster-opacity':0.6}},
+      {id:'wmu', type:'raster', source:'wmu', layout:{visibility:'none'}, paint:{'raster-opacity':0.9}},
       {id:'nyscov', type:'raster', source:'nyscov', layout:{visibility:'none'}, paint:{'raster-opacity':0.45}},
       {id:'contour-line', type:'line', source:'contours', 'source-layer':'contours', layout:{visibility:'none'},
         paint:{'line-color':'#e6c78f', 'line-opacity':0.85, 'line-width':['match',['get','level'],1,1.6,0.7]}},
@@ -124,12 +127,12 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 
 /* ---------- layer toggles ---------- */
 const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, par:true, hill:false, con:false, scent:true, ex:1.5}, store.get('prefs', {}));
+const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, scent:true, ex:1.5}, store.get('prefs', {}));
 function applyLayers() {
   const base = offline ? 'usgs' : prefs.base;  // with no service, use the imagery saved for offline
   vis('usgs', base === 'usgs'); vis('sat', base === 'hybrid' || base === 'satellite'); vis('topo', base === 'topo');
   vis('roads', base === 'hybrid'); vis('places', base === 'hybrid');
-  vis('padus', prefs.pub); vis('dec', prefs.dec); vis('nyscov', prefs.cov); vis('hill', prefs.hill);
+  vis('padus', prefs.pub); vis('dec', prefs.dec); vis('wmu', prefs.wmu); vis('nyscov', prefs.cov); vis('hill', prefs.hill);
   vis('contour-line', prefs.con); vis('contour-label', prefs.con);
   ['arc-fill','arc-line','rg-fill','rg-line', ...COUNTY_SERVICES.map((c, i) => 'cty' + i)].forEach(l => vis(l, prefs.par));
   if (map.getTerrain()) map.setTerrain({source:'terrain', exaggeration: prefs.ex});
@@ -144,6 +147,8 @@ $('ovScent').checked = prefs.scent;
 $('ovScent').onchange = e => { prefs.scent = e.target.checked; store.set('prefs', prefs); updateCones(); };
 $('ovDec').checked = prefs.dec; $('ovCov').checked = prefs.cov;
 $('ovDec').onchange = e => { prefs.dec = e.target.checked; applyLayers(); };
+$('ovWmu').checked = prefs.wmu;
+$('ovWmu').onchange = e => { prefs.wmu = e.target.checked; applyLayers(); };
 $('ovCov').onchange = e => { prefs.cov = e.target.checked; applyLayers(); if (prefs.cov) map.getZoom() > 11 && map.easeTo({zoom: 8}); };
 function setLines(on) {
   prefs.par = on; $('ovParcels').checked = on; $('btnLines').setAttribute('aria-pressed', on);
@@ -212,7 +217,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -414,6 +419,7 @@ function updateMe(pos) {
   me = {lng: c.longitude, lat: c.latitude}; accFix = c.accuracy;
   if (!meMarker) meMarker = new maplibregl.Marker({element: meEl(), rotationAlignment: 'map', pitchAlignment: 'map'}).setLngLat(me).addTo(map);
   meMarker.setLngLat(me);
+  checkWmu();
   // moving: GPS direction of travel; standing still: phone compass
   gpsHeading = (c.heading != null && !isNaN(c.heading) && (c.speed || 0) > 0.7) ? c.heading : null;
   setHeading();
@@ -1097,7 +1103,7 @@ function seasonsFor(Y) {
       {zone, name: 'Spring turkey', start: D(Y + 1, 5, 1), end: D(Y + 1, 5, 31), note: '½ hour before sunrise to noon', kind: 'turkey'}])
   ].map(s => ({...s, expected: Y !== VERIFIED_YEAR, end: new Date(s.end.getFullYear(), s.end.getMonth(), s.end.getDate(), 23, 59, 59)}));
 }
-let zone = store.get('zone', 'S');
+let zone = store.get('zone', 'S'), zoneManual = store.get('zoneManual', false);
 const today0 = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
 const daysTo = d => Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - today0()) / 864e5);
 const sdate = (d, yr) => d.toLocaleDateString([], {month: 'short', day: 'numeric', ...(yr ? {year: 'numeric'} : {})});
@@ -1135,7 +1141,47 @@ function setChips(show) {
 setChips(store.get('chipsShown', true));
 $('chipsToggle').onclick = () => setChips($('chips').classList.contains('min'));
 $('seasonBtn').onclick = () => { openPanel('season'); renderSeasons(); };
-$('zoneTabs').onclick = e => { const b = e.target.closest('button[data-zone]'); if (!b) return; zone = b.dataset.zone; store.set('zone', zone); renderSeasons(); };
+$('zoneTabs').onclick = e => { const b = e.target.closest('button[data-zone]'); if (!b) return; zone = b.dataset.zone; zoneManual = true; store.set('zone', zone); store.set('zoneManual', true); renderSeasons(); renderWmu(); };
+$('seasonWmu').onclick = e => { if (!e.target.closest('#zoneAuto')) return; zoneManual = false; store.set('zoneManual', false); if (wmuNow) { zone = wmuNow.zone; store.set('zone', zone); } renderSeasons(); renderWmu(); };
+
+/* ---------- WMU: which Wildlife Management Unit (and zone) you're in ---------- */
+const NORTH_WMUS = ['5A','5C','5F','5G','5H','5J','6A','6C','6F','6G','6H','6J','6K','6N'];
+const zoneOfWmu = u => NORTH_WMUS.includes(u) ? 'N' : 'S';
+let wmuNow = null, wmuBusy = false, wmuAt = null;
+const wmuCache = store.get('wmuCache', {});   // rounded spot -> unit, so it works with no service
+const wmuKey = p => `${p.lat.toFixed(2)},${p.lng.toFixed(2)}`;
+async function checkWmu(force) {
+  const p = me || map.getCenter(), src = me ? 'gps' : 'map';
+  if (!force && wmuAt && wmuAt.src === src && distM(wmuAt, p) < 400) return;
+  if (wmuBusy) return; wmuBusy = true;
+  let unit = null;
+  try {
+    if (offline) throw new Error('offline');
+    const q = new URLSearchParams({geometry: `${p.lng},${p.lat}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', returnGeometry: 'false', f: 'json'});
+    const j = await (await fetch(`${NYS_WMU}/4/query?${q}`)).json();
+    const a = j.features?.[0]?.attributes;
+    if (a) unit = String(a.UNIT ?? Object.values(a).find(v => /^[1-9][A-Z]{1,2}$/.test(String(v).trim())) ?? '').trim().toUpperCase() || null;
+    if (j.features) { wmuCache[wmuKey(p)] = unit; const ks = Object.keys(wmuCache); if (ks.length > 300) delete wmuCache[ks[0]]; store.set('wmuCache', wmuCache); }
+    else throw new Error('no data');
+  } catch { unit = wmuCache[wmuKey(p)] ?? (wmuNow && distM(wmuAt || p, p) < 3000 ? wmuNow.unit : null); }
+  wmuBusy = false; wmuAt = {lng: p.lng, lat: p.lat, src};
+  wmuNow = unit ? {unit, zone: zoneOfWmu(unit), src} : null;
+  if (wmuNow && !zoneManual && zone !== wmuNow.zone) { zone = wmuNow.zone; store.set('zone', zone); }
+  renderWmu(); renderSeasons();
+}
+function renderWmu() {
+  const zname = z => z === 'N' ? 'Northern Zone' : 'Southern Zone';
+  $('wmuBtn').hidden = !wmuNow;
+  if (wmuNow) $('wmuTxt').textContent = `WMU ${wmuNow.unit} · ${zname(wmuNow.zone)}`;
+  $('seasonWmu').innerHTML = !wmuNow ? '<p class="note">Your WMU shows here when the app can tell where you are (inside New York).</p>'
+    : `<div class="scard"><b>📍 WMU ${esc(wmuNow.unit)} · ${zname(wmuNow.zone)}</b><span>${wmuNow.src === 'gps' ? 'Where you are now' : 'At the center of the map (turn on GPS for your spot)'}</span></div>`
+      + (zoneManual && zone !== wmuNow.zone ? `<p class="note">Showing ${zname(zone)} dates because you picked it. <button type="button" id="zoneAuto" class="linkbtn">Use my WMU</button></p>` : '');
+}
+$('wmuBtn').onclick = () => { openPanel('season'); renderSeasons(); };
+map.on('moveend', () => { if (!me) checkWmu(); });
+setInterval(() => checkWmu(), 60e3);
+setTimeout(() => checkWmu(true), 1500);
+renderWmu();
 renderSeasons();
 setInterval(renderSeasons, 30 * 60e3);
 map.on('moveend', renderSun);
