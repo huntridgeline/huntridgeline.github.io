@@ -212,7 +212,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1127,6 +1127,13 @@ function renderSeasons() {
     <small>${sdate(s.start)} – ${sdate(s.end, s.start.getFullYear() !== s.end.getFullYear())}${s.start.getFullYear() !== now.getFullYear() && s.start.getFullYear() === s.end.getFullYear() ? ', ' + s.start.getFullYear() : ''} · ${esc(s.note)}</small></span>${badge(s)}</li>`).join('')}</ul>
     <p class="note">Deer & bear: legal hours are sunrise to sunset (see the Sun button for today's times).</p>`;
 }
+// bottom-left chips (season, sun, wind) can be tucked away with the arrow button
+function setChips(show) {
+  $('chips').classList.toggle('min', !show); store.set('chipsShown', show);
+  $('chipsToggle').setAttribute('aria-expanded', show); $('chipsToggle').title = show ? 'Hide' : 'Show season, sun and wind';
+}
+setChips(store.get('chipsShown', true));
+$('chipsToggle').onclick = () => setChips($('chips').classList.contains('min'));
 $('seasonBtn').onclick = () => { openPanel('season'); renderSeasons(); };
 $('zoneTabs').onclick = e => { const b = e.target.closest('button[data-zone]'); if (!b) return; zone = b.dataset.zone; store.set('zone', zone); renderSeasons(); };
 renderSeasons();

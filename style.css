@@ -166,7 +166,13 @@ h3{margin:18px 0 8px;font-size:13px;color:var(--mute);font-weight:600}
 .seg{flex-wrap:wrap}.seg label{min-width:70px}
 @media(max-width:600px){.maplibregl-ctrl-zoom-in,.maplibregl-ctrl-zoom-out{display:none!important}}
 .sunbtn{bottom:calc(max(30px,env(safe-area-inset-bottom)) + 96px)}
-.seasonbtn{bottom:calc(max(30px,env(safe-area-inset-bottom)) + 152px)}
+.chips{position:fixed;z-index:4;left:12px;bottom:calc(max(30px,env(safe-area-inset-bottom)) + 40px);display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.chips .windbtn{position:static}
+.chiprow{display:flex;align-items:center;gap:8px}
+.chiptoggle{width:44px;height:44px;padding:0;display:grid;place-items:center;border-radius:50%;background:var(--panel);box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.chiptoggle svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;transition:transform .2s}
+.chips.min>.windbtn,.chips.min .chiprow>.windbtn{display:none}
+.chips.min .chiptoggle svg{transform:rotate(180deg)}
 .seasonbtn.open{border:2px solid #2fbf5f}
 #zoneTabs button[aria-pressed=true]{background:var(--orange);color:#1a0d03;border-color:var(--orange)}
 .seasonlist{list-style:none;margin:0 0 12px;padding:0}
