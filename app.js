@@ -217,7 +217,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1523,7 +1523,11 @@ else if (!store.get('compassAsked', false)) setTimeout(() => toast('Tip: tap GPS
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 /* ---------- start ---------- */
-map.on('load', () => {
+// Start as soon as the map's layers exist. The full 'load' event waits for every imagery
+// picture, which can take minutes on one bar of signal and held up the property lines.
+let started = false;
+function startup() {
+  if (started || !(map.style && map.style._loaded && map.getSource('arcParcels'))) return; started = true;
   setupParcels(); drawMarkers(); renderStatus(); fetchWind(true);
   drawTracks(); renderRec();
   if (rec && !rec.paused) { keepAwake(true); startWatch(); toast('Still recording your track'); }
@@ -1531,7 +1535,12 @@ map.on('load', () => {
   countyReady = Promise.all(COUNTY_SERVICES.map(discoverCounty));
   if (store.get('3d', false)) set3d(true);
   if (!pcfg.src) toast('Tip: open Layers to connect parcel owner data');
-});
+}
+map.on('style.load', startup);
+map.on('styledata', startup);
+map.on('load', startup);
+startup();
+setTimeout(startup, 500);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { $('dlg').hidden = true; setAdding(false); if (measuring) setMeasuring(false); Object.values(panels).forEach(p => p.hidden = true); }
 });
