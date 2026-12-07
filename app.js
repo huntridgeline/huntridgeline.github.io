@@ -217,13 +217,14 @@ function setupParcels() {
 }
 /* County parcel services that aren't in the free NYS layer. The browser finds the parcel layer on its own. */
 const COUNTY_SERVICES = [
-  {name:'Saratoga County', url:'https://spatialags.vhb.com/arcgis/rest/services/29820_Saratoga/NY_County_Saratoga/MapServer', test:[-73.6, 43.1], status:'Connecting…',
-    // if the county's host renames or moves the service, look it up in the server's list
+  // Saratoga moved its parcels to ArcGIS Online in Dec 2026 (the county's own parcel viewer uses this layer)
+  {name:'Saratoga County', url:'https://services8.arcgis.com/L31p4Kvi5t2HjDqc/arcgis/rest/services/Parcels/FeatureServer', test:[-73.6, 43.1], status:'Connecting…',
+    alt:['https://spatialags.vhb.com/arcgis/rest/services/29820_Saratoga/NY_County_Saratoga/MapServer'],
     find:{root:'https://spatialags.vhb.com/arcgis/rest/services', match:/saratoga/i}},
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -335,6 +336,37 @@ async function arcQuery(u, params, signal) {
   return j.features.map(f => ({type:'Feature', properties: f.attributes || {}, geometry: f.geometry && f.geometry.rings ? {type:'Polygon', coordinates: f.geometry.rings} : null})).filter(f => f.geometry);
 }
 let arcCtl;
+/* Every county parcel the app loads is kept on the phone, so lines and owners still show
+   if a county server goes down or moves (as Saratoga's did in Dec 2026). Grouped in ~2 km squares. */
+const SEEN = 'ridgeline-seen-parcels';
+const seenTile = (lng, lat) => `${Math.floor(lng * 50)}_${Math.floor(lat * 50)}`;
+const firstPt = f => { let c = f.geometry?.coordinates; while (Array.isArray(c?.[0])) c = c[0]; return c; };
+const featId = f => { const p = f.properties || {}; return String(p.OBJECTID ?? p.objectid ?? p.PRINT_KEY ?? p.SBL ?? JSON.stringify(firstPt(f))) + '|' + (p.SWIS ?? p.OWNER ?? ''); };
+async function rememberParcels(feats) {
+  if (!feats.length || !('caches' in window)) return;
+  try {
+    const cache = await caches.open(SEEN), groups = {};
+    const box = f => { let w = 180, so = 90, e = -180, n = -90; const walk = c => { if (typeof c[0] === 'number') { w = Math.min(w, c[0]); e = Math.max(e, c[0]); so = Math.min(so, c[1]); n = Math.max(n, c[1]); } else c.forEach(walk); }; walk(f.geometry.coordinates); return [w, so, e, n]; };
+    for (const f0 of feats) { const pt = firstPt(f0); if (!pt) continue; const f = f0.bbox ? f0 : {...f0, bbox: box(f0)}; (groups[seenTile(pt[0], pt[1])] ||= []).push(f); }
+    for (const [k, list] of Object.entries(groups)) {
+      const key = `https://ridgeline.seen/${k}.json`, old = await cache.match(key);
+      const m = new Map(old ? (await old.json()).map(f => [featId(f), f]) : []);
+      list.forEach(f => m.set(featId(f), f));
+      await cache.put(key, new Response(JSON.stringify([...m.values()]), {headers: {'Content-Type': 'application/json'}}));
+    }
+  } catch {}
+}
+async function seenParcels(b) {
+  if (!('caches' in window)) return [];
+  try {
+    const cache = await caches.open(SEEN), out = [];
+    for (let x = Math.floor(b.getWest() * 50); x <= Math.floor(b.getEast() * 50); x++)
+      for (let y = Math.floor(b.getSouth() * 50); y <= Math.floor(b.getNorth() * 50); y++) {
+        const r = await cache.match(`https://ridgeline.seen/${x}_${y}.json`); if (r) out.push(...await r.json());
+      }
+    return out.filter(f => bboxHit(f, b));
+  } catch { return []; }
+}
 async function loadArcParcels() {
   const qc = COUNTY_SERVICES.filter(c => c.mode === 'query');
   const urls = [parcelUrl(), ...qc.map(c => `${c.url}/${c.qlayer}`)].filter(Boolean);
@@ -344,7 +376,10 @@ async function loadArcParcels() {
   const q = new URLSearchParams({where:'1=1', geometry:[b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(','),
     geometryType:'esriGeometryEnvelope', inSR:'4326', spatialRel:'esriSpatialRelIntersects', outFields:'*', outSR:'4326', f:'geojson'});
   arcCtl?.abort(); arcCtl = new AbortController(); const signal = arcCtl.signal;
-  if (offline) { map.getSource('arcParcels').setData({type:'FeatureCollection', features: savedParcels.filter(f => bboxHit(f, b))}); return; }
+  if (offline) {
+    const have = savedParcels.filter(f => bboxHit(f, b)), seen = await seenParcels(b);
+    map.getSource('arcParcels').setData({type:'FeatureCollection', features: have.length ? [...have, ...seen] : seen}); return;
+  }
   // Some older county servers ignore the short "x1,y1,x2,y2" box; if one returns nothing, ask again with a full box description.
   const q2 = new URLSearchParams(q);
   q2.set('geometry', JSON.stringify({xmin: b.getWest(), ymin: b.getSouth(), xmax: b.getEast(), ymax: b.getNorth(), spatialReference: {wkid: 4326}}));
@@ -365,6 +400,14 @@ async function loadArcParcels() {
   renderStatus();
   if (parcelUrl()) { const r0 = results[0]; nysStatus = r0.status === 'fulfilled' ? `connected (${r0.value.length} parcels here)` : 'not reachable: ' + r0.reason.message; renderStatus(); }
   let feats = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  const countyFeats = results.slice(off).flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  rememberParcels(countyFeats);
+  // a county server failed: fill in from the copy kept on the phone
+  if (results.slice(off).some(r => r.status === 'rejected' && r.reason.name !== 'AbortError') || qc.length < COUNTY_SERVICES.length) {
+    const ids = new Set(feats.map(featId)), seen = (await seenParcels(b)).filter(f => !ids.has(featId(f)));
+    if (signal.aborted) return;
+    feats = feats.concat(seen);
+  }
   if (!feats.length && savedParcels.length) feats = savedParcels.filter(f => bboxHit(f, b));
   if (!feats.length && results.some(r => r.status === 'rejected' && r.reason.name !== 'AbortError')) return; // keep what's showing
   map.getSource('arcParcels').setData({type:'FeatureCollection', features: feats});
