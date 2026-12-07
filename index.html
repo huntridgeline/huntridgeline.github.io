@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ridgeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=24">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=24">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=25">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=25">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ridgeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=24">
+<link rel="stylesheet" href="style.css?v=25">
 </head>
 <body>
 <div id="map"></div>
@@ -141,8 +141,9 @@
 
 <!-- Wind -->
 <aside id="panelWind" class="panel" hidden>
-  <div class="phead"><h2>Wind</h2><button class="x" data-close>&times;</button></div>
+  <div class="phead"><h2>Wind &amp; best stand</h2><button class="x" data-close>&times;</button></div>
   <div id="windNow"><p class="note">Loading wind…</p></div>
+  <div id="windPlan"></div>
   <div id="windStands"></div>
   <h3>Next 12 hours</h3>
   <ul id="windHours" class="hours"></ul>
@@ -192,6 +193,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=24"></script>
+<script src="app.js?v=25"></script>
 </body>
 </html>

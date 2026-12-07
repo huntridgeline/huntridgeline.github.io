@@ -212,7 +212,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 24;
+const APP_VERSION = 25;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -618,15 +618,17 @@ async function fetchWind(force) {
   if (!force && wind.where && Date.now() - wind.at < 10 * 60e3 && distM(wind.where, c) < 8000) return;
   try {
     const q = new URLSearchParams({latitude: c.lat.toFixed(3), longitude: c.lng.toFixed(3), current: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m,temperature_2m',
-      hourly: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m', wind_speed_unit: 'mph', temperature_unit: 'fahrenheit', timezone: 'auto', forecast_hours: '13'});
+      hourly: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m', wind_speed_unit: 'mph', temperature_unit: 'fahrenheit', timezone: 'auto', forecast_hours: '48'});
     if (offline) throw new Error('offline');
     const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?${q}`)).json();
     if (!j.current) throw new Error(j.reason || 'no data');
     Object.assign(wind, {deg: j.current.wind_direction_10m, mph: Math.round(j.current.wind_speed_10m), gust: Math.round(j.current.wind_gusts_10m),
       temp: Math.round(j.current.temperature_2m), at: Date.now(), where: {lng: c.lng, lat: c.lat}});
     wind.dir = dirOf(wind.deg);
-    wind.hours = (j.hourly?.time || []).map((t, k) => ({t, deg: j.hourly.wind_direction_10m[k], mph: Math.round(j.hourly.wind_speed_10m[k]), gust: Math.round(j.hourly.wind_gusts_10m[k])})).slice(1, 13);
+    wind.all = (j.hourly?.time || []).map((t, k) => ({t, deg: j.hourly.wind_direction_10m[k], mph: Math.round(j.hourly.wind_speed_10m[k]), gust: Math.round(j.hourly.wind_gusts_10m[k])}));
+    wind.hours = wind.all.slice(1, 13);
     wind.saved = false;
+    if (wind.all.length) store.set('windSaved', {at: wind.at, hours: wind.all}); // keeps the stand planner working with no service
     renderWind(); drawMarkers(); renderList();
   } catch (e) {
     // no service: fall back to the forecast saved with an offline area
@@ -634,7 +636,7 @@ async function fetchWind(force) {
     const hrs = (sv?.hours || []).filter(h => new Date(h.t).getTime() > now - 3600e3);
     if (hrs.length) {
       const h0 = hrs[0];
-      Object.assign(wind, {deg: h0.deg, dir: dirOf(h0.deg), mph: h0.mph, gust: h0.gust, temp: null, at: sv.at, saved: true, hours: hrs.slice(1, 13)});
+      Object.assign(wind, {deg: h0.deg, dir: dirOf(h0.deg), mph: h0.mph, gust: h0.gust, temp: null, at: sv.at, saved: true, hours: hrs.slice(1, 13), all: hrs});
       renderWind(); drawMarkers(); renderList();
     } else $('windTxt').textContent = 'Wind unavailable';
   }
@@ -647,16 +649,79 @@ function renderWind() {
   $('windTxt').textContent = `${wind.dir} ${wind.mph} mph${wind.saved ? ' (saved)' : ''}`;
   $('windNow').innerHTML = `<div class="wbig"><span class="warr">${arrow(wind.deg, 54)}</span><div><b>${esc(wind.dir)} ${wind.mph} mph</b><small>from ${Math.round(wind.deg)}° · gusts ${wind.gust} mph${wind.temp != null ? ' · ' + wind.temp + '°F' : ''}</small></div></div>
     <p class="note">Arrow shows where the wind (and your scent) is blowing <b>to</b>.</p>`;
+  renderPlan();
   const stands = wps.filter(isStand);
   const good = stands.filter(w => windOk(w) === true), bad = stands.filter(w => windOk(w) === false), unset = stands.filter(w => windOk(w) === null);
   $('windStands').innerHTML = !stands.length ? '<p class="note">Add tree stands with <b>Pin</b> and pick their good winds to see which to hunt.</p>' :
     [['Hunt these now', good, 'good'], ['Avoid on this wind', bad, 'bad'], ['No good winds set', unset, '']].filter(g => g[1].length)
-      .map(([h, list, cls]) => `<h3>${h}</h3><ul class="wlist">${list.map(w => `<li><button type="button" data-id="${esc(w.id)}"><span class="wtag ${cls}">${esc((w.winds || []).join(' ') || 'set winds')}</span>${esc(w.name)}</button></li>`).join('')}</ul>`).join('');
+      .map(([h, list, cls]) => `<h3>${h === 'Hunt these now' ? 'Good wind right now' : h}</h3><ul class="wlist">${list.map(w => `<li><button type="button" data-id="${esc(w.id)}"><span class="wtag ${cls}">${esc((w.winds || []).join(' ') || 'set winds')}</span>${esc(w.name)}</button></li>`).join('')}</ul>`).join('');
   $('windHours').innerHTML = wind.hours.map(h => `<li><span>${new Date(h.t).toLocaleTimeString([], {hour: 'numeric'})}</span><span class="warr">${arrow(h.deg, 18)}</span><b>${dirOf(h.deg)}</b><span>${h.mph} mph</span><small>gust ${h.gust}</small></li>`).join('');
   $('windAge').textContent = wind.saved
     ? `No service: showing the forecast saved ${new Date(wind.at).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})}. Real wind may differ.`
     : `Wind at map center · updated ${new Date(wind.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})} · Open-Meteo`;
 }
+/* ---------- best stand: rate each stand for the coming morning and evening sits ---------- */
+let planPick = null;
+function planSessions() {
+  const c = map.getCenter(), now = Date.now(), out = [];
+  for (let d = 0; d < 2; d++) {
+    const day = new Date(); day.setDate(day.getDate() + d);
+    const s = sunTimes(day, c.lat, c.lng); if (!s.sunrise || !s.sunset) continue;
+    const word = d ? 'Tomorrow' : 'This';
+    out.push({id: `${d}m`, label: `${word} morning`, from: +s.sunrise - 30 * 60e3, to: +s.sunrise + 3 * 3600e3});
+    out.push({id: `${d}e`, label: d ? 'Tomorrow evening' : 'This evening', from: +s.sunset - 3 * 3600e3, to: +s.sunset});
+  }
+  return out.filter(x => x.to > now).slice(0, 3);
+}
+const hr = t => new Date(t).toLocaleTimeString([], {hour: 'numeric'});
+function rateStand(w, hrs, sess) {
+  const marks = hrs.map(h => ({t: h.t, dir: dirOf(h.deg), ok: w.winds.includes(dirOf(h.deg))}));
+  const n = marks.filter(m => m.ok).length, k = marks.findIndex(m => !m.ok), last = marks.length - 1;
+  let text, cls;
+  if (n === marks.length) { text = `Good wind all ${sess.id.endsWith('m') ? 'morning' : 'evening'}`; cls = 'good'; }
+  else if (!n) { text = `Wrong wind (${[...new Set(marks.map(m => m.dir))].join(', ')})`; cls = 'bad'; }
+  else if (k > 0 && marks.slice(k).every(m => !m.ok)) { text = `Good until about ${hr(marks[k].t)}`; cls = 'part'; }
+  else if (!marks[0].ok && marks.slice(marks.findIndex(m => m.ok)).every(m => m.ok)) { text = `Good from about ${hr(marks.find(m => m.ok).t)}`; cls = 'part'; }
+  else { text = `Good ${n} of ${marks.length} hours`; cls = 'part'; }
+  return {w, marks, score: n / marks.length, text, cls};
+}
+function renderPlan() {
+  const box = $('windPlan'); if (!box) return;
+  const all = (wind.all || []).map(h => ({...h, ms: new Date(h.t).getTime()}));
+  const sessions = planSessions();
+  if (!all.length || !sessions.length) { box.innerHTML = ''; return; }
+  if (!sessions.some(x => x.id === planPick)) planPick = sessions[0].id;
+  const sess = sessions.find(x => x.id === planPick);
+  const hrs = all.filter(h => h.ms >= sess.from - 30 * 60e3 && h.ms <= sess.to + 1);
+  const stands = wps.filter(isStand), rated = stands.filter(w => w.winds?.length), unset = stands.filter(w => !w.winds?.length);
+  const tabs = `<div class="plantabs">${sessions.map(x => `<button type="button" data-sess="${x.id}" aria-pressed="${x.id === planPick}">${x.label}</button>`).join('')}</div>`;
+  const span = `<p class="note">${new Date(sess.from).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})} – ${new Date(sess.to).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}${hrs.length ? ' · wind ' + [...new Set(hrs.map(h => dirOf(h.deg)))].join(' → ') + ` · ${(lo => lo === Math.max(...hrs.map(h => h.mph)) ? lo : lo + '–' + Math.max(...hrs.map(h => h.mph)))(Math.min(...hrs.map(h => h.mph)))} mph` : ''}</p>`;
+  let body;
+  if (!stands.length) body = '<p class="note">Add your tree stands with <b>Pin</b> and pick their good winds. Then this shows which stand to hunt.</p>';
+  else if (!hrs.length) body = '<p class="note">No forecast for this sit yet. Tap Refresh when you have service.</p>';
+  else {
+    const list = rated.map(w => rateStand(w, hrs, sess)).sort((a, b) => b.score - a.score || a.w.name.localeCompare(b.w.name));
+    const tips = [];
+    const avg = hrs.reduce((s, h) => s + h.mph, 0) / hrs.length;
+    if (avg < 4) tips.push(`Light wind (${Math.round(avg)} mph): it may swirl, and thermals take over. Air drifts downhill ${sess.id.endsWith('m') ? 'early in the morning' : 'as it cools toward dark'} and uphill once the sun warms the slopes.`);
+    if (new Set(hrs.map(h => dirOf(h.deg))).size > 2) tips.push('The wind shifts during this sit. Check the hour-by-hour bars.');
+    body = (list.length ? `<ul class="planlist">${list.map((r, i) => `<li><button type="button" data-id="${esc(r.w.id)}">
+      <span class="prank ${r.cls}">${i === 0 && r.score > 0 ? '★' : i + 1}</span>
+      <span class="pmain"><b>${esc(r.w.name)}</b><small class="${r.cls}">${esc(r.text)}</small>
+      <span class="pbar">${r.marks.map(m => `<i class="${m.ok ? 'ok' : 'no'}" title="${hr(m.t)} ${m.dir}"></i>`).join('')}</span>
+      <span class="pends"><small>${hr(r.marks[0].t)}</small><small>${hr(r.marks[r.marks.length - 1].t)}</small></span></span>
+      <span class="wtag">${esc(r.w.winds.join(' '))}</span></button></li>`).join('')}</ul>` : '')
+      + (unset.length ? `<p class="note">Pick good winds on ${unset.map(w => '<b>' + esc(w.name) + '</b>').join(', ')} to rate ${unset.length === 1 ? 'it' : 'them'} (tap the stand → Edit).</p>` : '')
+      + tips.map(t => `<p class="note tip">${t}</p>`).join('');
+  }
+  box.innerHTML = `<h3>Best stand</h3>${tabs}${span}${body}`;
+}
+$('windPlan').onclick = e => {
+  const t = e.target.closest('button[data-sess]'); if (t) { planPick = t.dataset.sess; renderPlan(); return; }
+  const b = e.target.closest('button[data-id]'); if (!b) return;
+  const w = wps.find(x => x.id === b.dataset.id); if (!w) return;
+  panels.wind.hidden = true; map.flyTo({center: [w.lng, w.lat], zoom: Math.max(map.getZoom(), 16)}); showWaypoint(w);
+};
 $('windStands').onclick = e => {
   const b = e.target.closest('button[data-id]'); if (!b) return;
   const w = wps.find(x => x.id === b.dataset.id); if (!w) return;
