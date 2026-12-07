@@ -1,0 +1,24 @@
+// Keeps the app working with weak or no signal.
+// App files: network first so updates arrive, cached copy when offline.
+// Map pieces (imagery, elevation, state land): served from saved offline areas when present.
+const CACHE = 'ridgeline-app-v23';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
+  'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/maplibre-contour.min.js', 'icons/apple-touch-icon.png', 'icons/icon-192.png'];
+const normKey = u => u.replace(/([?&]bbox=)([^&]+)/, (m, k, v) => k + decodeURIComponent(v).split(',').map(n => Math.round(+n)).join(','));
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('ridgeline-app-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  if (url.origin !== location.origin) {
+    // saved offline map piece? serve it instantly; otherwise go to the network as normal
+    e.respondWith(caches.match(normKey(e.request.url)).then(hit => hit || fetch(e.request)));
+    return;
+  }
+  e.respondWith(fetch(e.request).then(res => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
+    return res;
+  }).catch(() => caches.match(e.request, {ignoreSearch: true})));
+});

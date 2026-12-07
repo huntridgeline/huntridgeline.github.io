@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ridgeline Hunt Map</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<meta name="theme-color" content="#14201a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ridgeline">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css?v=23">
+</head>
+<body>
+<div id="map"></div>
+
+<header class="top">
+  <form id="searchForm" class="search" autocomplete="off">
+    <input id="searchInput" type="search" placeholder="Owner name, place, or lat, lon" aria-label="Search">
+    <button type="submit" aria-label="Search">Go</button>
+  </form>
+  <ul id="results" class="results" hidden></ul>
+</header>
+
+<nav class="tools" aria-label="Map tools">
+  <button id="btnLayers" class="tool" title="Layers">
+    <svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5Zm-8 9 8 4 8-4M4 16l8 4 8-4"/></svg><span>Layers</span></button>
+  <button id="btn3d" class="tool" title="Toggle 3D terrain" aria-pressed="false">
+    <svg viewBox="0 0 24 24"><path d="m2 20 7-12 4 6 3-4 6 10Z"/></svg><span>3D</span></button>
+  <button id="btnLines" class="tool" title="Show all property lines" aria-pressed="true">
+    <svg viewBox="0 0 24 24"><path d="M3 4h7v7H3zM14 4h7v5h-7zM14 13h7v7h-7zM3 15h7v5H3z"/></svg><span>Lines</span></button>
+  <button id="btnAdd" class="tool" title="Drop a waypoint" aria-pressed="false">
+    <svg viewBox="0 0 24 24"><path d="M12 22s7-7.2 7-12a7 7 0 1 0-14 0c0 4.8 7 12 7 12Z"/><path d="M12 7v6M9 10h6"/></svg><span>Pin</span></button>
+  <button id="btnList" class="tool" title="My waypoints">
+    <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Pins</span></button>
+  <button id="btnTrk" class="tool" title="Record a track" aria-pressed="false">
+    <svg viewBox="0 0 24 24"><path d="M4 19c3 0 3-5 6-5s2 4 5 4 3-9 5-12"/><circle cx="4" cy="19" r="1.6"/><circle cx="20" cy="6" r="1.6"/></svg><span>Track</span></button>
+  <button id="btnMeas" class="tool" title="Measure distance" aria-pressed="false">
+    <svg viewBox="0 0 24 24"><path d="m3 17 14-14 4 4L7 21Z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></svg><span>Measure</span></button>
+  <button id="btnOff" class="tool" title="Save maps for no service">
+    <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg><span>Offline</span></button>
+  <button id="btnLocate" class="tool" title="My location">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span>GPS</span></button>
+</nav>
+
+<button id="recChip" class="recchip" hidden></button>
+<div id="offBadge" class="offbadge" hidden>No service · using saved maps</div>
+<div id="measBar" class="measbar" hidden>
+  <div class="mtxt"><b id="measTotal">Tap the map to start</b><span id="measSub"></span></div>
+  <div class="mbtns"><button id="measMe">From me</button><button id="measUndo">Undo</button><button id="measDone" class="primary">Done</button></div>
+</div>
+<div id="addHint" class="hint" hidden>Tap the map to drop a pin · <button id="cancelAdd">Cancel</button></div>
+<button id="sunBtn" class="windbtn sunbtn" title="Sunrise and sunset"><svg viewBox="0 0 24 24" class="sunic"><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 4v3M4.9 9.9l2.1 2.1M19.1 9.9 17 12M2 14h2M20 14h2"/></svg><span id="sunTxt">Sun…</span></button>
+<button id="windBtn" class="windbtn" title="Wind"><span id="windArrow" class="warrow"><svg viewBox="0 0 24 24"><path d="M12 2l6 18-6-4-6 4z" fill="currentColor"/></svg></span><span id="windTxt">Wind…</span></button>
+<div id="coords" class="coords"></div>
+
+<!-- Layers panel -->
+<aside id="panelLayers" class="panel" hidden>
+  <div class="phead"><h2>Map layers</h2><button class="x" data-close>&times;</button></div>
+  <h3>Base map</h3>
+  <div class="seg" id="basemaps">
+    <label><input type="radio" name="base" value="hybrid" checked><span>Hybrid</span></label>
+    <label><input type="radio" name="base" value="satellite"><span>Satellite</span></label>
+    <label><input type="radio" name="base" value="topo"><span>Topo</span></label>
+    <label><input type="radio" name="base" value="usgs"><span>USGS</span></label>
+  </div>
+  <h3>Overlays</h3>
+  <label class="row"><input type="checkbox" id="ovPublic" checked><span class="sw pub"></span>Public land (PAD‑US)</label>
+  <label class="row"><input type="checkbox" id="ovDec" checked><span class="sw dec"></span>NY DEC state land (State Forests, WMAs)</label>
+  <label class="row"><input type="checkbox" id="ovParcels" checked><span class="sw par"></span>Show all property lines (off = tap to outline)</label>
+  <label class="row"><input type="checkbox" id="ovCov"><span class="sw cov"></span>NY counties with owner data</label>
+  <label class="row"><input type="checkbox" id="ovScent" checked><span class="sw sc"></span>Scent cones from stands (wind)</label>
+  <label class="row"><input type="checkbox" id="ovHill"><span class="sw hil"></span>Hillshade (see ridges &amp; draws)</label>
+  <label class="row"><input type="checkbox" id="ovContour"><span class="sw con"></span>Contour lines (topo)</label>
+  <label class="slider">3D exaggeration <output id="exOut">1.5×</output>
+    <input type="range" id="exag" min="1" max="3" step="0.1" value="1.5"></label>
+
+  <h3>Parcel data source</h3>
+  <p class="note">Owner names come from county records. Pick one:</p>
+  <div class="seg col" id="parcelSrc">
+    <label><input type="radio" name="psrc" value="nys"><span>New York State tax parcels (free)</span></label>
+    <label><input type="radio" name="psrc" value="regrid"><span>Regrid (nationwide, needs API token)</span></label>
+    <label><input type="radio" name="psrc" value="arcgis"><span>County / state ArcGIS parcel layer (free)</span></label>
+  </div>
+  <div id="cfgRegrid" class="cfg" hidden>
+    <input id="regridToken" type="password" placeholder="Regrid API token">
+  </div>
+  <div id="cfgArcgis" class="cfg" hidden>
+    <input id="arcUrl" type="url" placeholder="https://…/FeatureServer/0 or /MapServer/0">
+    <input id="arcOwner" type="text" placeholder="Owner field (blank = auto-detect)">
+  </div>
+  <button id="saveParcel" class="primary">Save parcel settings</button>
+  <p id="parcelMsg" class="note"></p>
+  <h3>Data connections</h3>
+  <ul id="srcStatus" class="note status"></ul>
+</aside>
+
+<!-- Offline areas -->
+<aside id="panelOff" class="panel" hidden>
+  <div class="phead"><h2>Offline maps</h2><button class="x" data-close>&times;</button></div>
+  <p class="note">Save your hunting area on Wi‑Fi. With no service it still shows aerial imagery, property lines and owners, state land, 3D terrain, contours, and the saved wind forecast.</p>
+  <p id="offEst" class="note"></p>
+  <input id="offName" type="text" maxlength="40" placeholder="Name this area (e.g. Burgoyne Rd farm)">
+  <div class="btnrow"><button id="offSave" class="primary">Save this area</button></div>
+  <div id="offProg" hidden><div class="bar"><span id="offBar"></span></div><p id="offMsg" class="note"></p><button id="offCancel">Cancel</button></div>
+  <h3>Saved areas</h3>
+  <ul id="offList" class="offlist"></ul>
+  <p id="offUse" class="note"></p>
+  <p class="note">Offline imagery comes from USGS (free government aerial photos). It is slightly less sharp than the online satellite map.</p>
+</aside>
+
+<!-- Tracks -->
+<aside id="panelTrk" class="panel" hidden>
+  <div class="phead"><h2>Tracks</h2><button class="x" data-close>&times;</button></div>
+  <div id="trkIdle">
+    <p class="note">Record your walk in so you can follow the same path in the dark, or back out.</p>
+    <button id="trkStart" class="primary wide">Start recording</button>
+  </div>
+  <div id="trkLive" hidden>
+    <div id="trkStats" class="sgrid three"></div>
+    <p id="trkHint" class="note"></p>
+    <input id="trkName" type="text" maxlength="40" placeholder="Name this track (e.g. Walk in to Big Oak)">
+    <div class="btnrow"><button id="trkPause">Pause</button><button id="trkStop" class="primary">Stop &amp; save</button><span class="grow"></span><button id="trkDiscard" class="danger">Discard</button></div>
+  </div>
+  <h3>Saved tracks</h3>
+  <ul id="trkList" class="offlist"></ul>
+</aside>
+
+<!-- Sun -->
+<aside id="panelSun" class="panel" hidden>
+  <div class="phead"><h2>Sunrise &amp; sunset</h2><button class="x" data-close>&times;</button></div>
+  <div id="sunNow"></div>
+  <h3>Next 7 days</h3>
+  <div class="scroll"><table id="sunWeek" class="suntab"></table></div>
+  <p id="sunWhere" class="note"></p>
+</aside>
+
+<!-- Wind -->
+<aside id="panelWind" class="panel" hidden>
+  <div class="phead"><h2>Wind</h2><button class="x" data-close>&times;</button></div>
+  <div id="windNow"><p class="note">Loading wind…</p></div>
+  <div id="windStands"></div>
+  <h3>Next 12 hours</h3>
+  <ul id="windHours" class="hours"></ul>
+  <div class="btnrow"><button id="windRefresh">Refresh</button></div>
+  <p id="windAge" class="note"></p>
+</aside>
+
+<!-- Waypoint list -->
+<aside id="panelList" class="panel" hidden>
+  <div class="phead"><h2>My waypoints</h2><button class="x" data-close>&times;</button></div>
+  <input id="wpFilter" type="search" placeholder="Filter pins">
+  <ul id="wpList" class="wplist"></ul>
+  <p id="wpEmpty" class="note">No pins yet. Tap <b>Pin</b>, then tap the map where your stand is.</p>
+  <div class="btnrow">
+    <button id="moveBtn" class="primary" hidden>Move my pins &amp; tracks to the new address</button>
+    <button id="expGpx">Export GPX</button>
+    <button id="expJson">Export GeoJSON</button>
+    <label class="filebtn">Import<input id="impFile" type="file" accept=".gpx,.json,.geojson"></label>
+  </div>
+</aside>
+
+<!-- Waypoint editor -->
+<div id="dlg" class="dlg" hidden>
+  <form id="wpForm" class="card">
+    <h2 id="dlgTitle">New waypoint</h2>
+    <label>Name<input id="wpName" required maxlength="60"></label>
+    <div class="types" id="wpTypes"></div>
+    <fieldset id="windSet" class="winds"><legend>Good winds for this stand <small>(the wind directions you can hunt it on)</small></legend><div id="wpWinds"></div></fieldset>
+    <label>Notes<textarea id="wpNotes" rows="3" placeholder="Wind direction, access route, when it was hung…"></textarea></label>
+    <p id="wpPos" class="note"></p>
+    <div class="btnrow">
+      <button type="button" id="wpDelete" class="danger">Delete</button>
+      <span class="grow"></span>
+      <button type="button" id="wpCancel">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</div>
+
+<!-- Info sheet for tapped land -->
+<section id="info" class="info" hidden>
+  <button class="x" id="infoClose">&times;</button>
+  <div id="infoBody"></div>
+</section>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/maplibre-contour.min.js"></script>
+<script src="app.js?v=23"></script>
+</body>
+</html>
