@@ -116,7 +116,7 @@ map.on('mousemove', e => showCoords(e.lngLat));
 map.on('move', () => { if (!matchMedia('(hover:hover)').matches) showCoords(map.getCenter()); });
 
 /* ---------- panels ---------- */
-const panels = {layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
+const panels = {season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
 const openPanel = name => Object.entries(panels).forEach(([k, p]) => p.hidden = k !== name ? true : !p.hidden);
 $('btnLayers').onclick = () => openPanel('layers');
 $('btnList').onclick = () => { renderList(); openPanel('list'); };
@@ -212,7 +212,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1061,6 +1061,76 @@ function renderSun() {
   $('sunWhere').textContent = `For the map center (${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}), in your phone's time zone. First and last light = civil twilight.`;
 }
 $('sunBtn').onclick = () => { openPanel('sun'); renderSun(); };
+
+/* ---------- NY hunting season calendar ---------- */
+// 2026-27 dates are DEC's published dates. Other years are built from the same rules DEC uses
+// (e.g. Southern Zone gun opens the third Saturday in November) and are shown as "expected".
+const VERIFIED_YEAR = 2026;
+const D = (y, m, d) => new Date(y, m - 1, d);
+const addD = (dt, n) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + n);
+const nthSat = (y, m, n) => { const f = D(y, m, 1); return addD(f, (6 - f.getDay() + 7) % 7 + 7 * (n - 1)); };
+const lastSat = (y, m) => { const l = D(y, m + 1, 0); return addD(l, -((l.getDay() + 1) % 7)); };
+const firstSun = (y, m) => { const f = D(y, m, 1); return addD(f, (7 - f.getDay()) % 7); };
+function seasonsFor(Y) {
+  const szGun = nthSat(Y, 11, 3), szGunEnd = addD(szGun, 22);
+  const nzGun = nthSat(Y, 10, 4), nzGunEnd = firstSun(Y, 12);
+  const oct1 = D(Y, 10, 1), columbus = addD(oct1, (8 - oct1.getDay()) % 7 + 7); // second Monday in October
+  const youth = {name: 'Youth deer hunt', start: addD(columbus, -2), end: columbus, note: 'Firearms, ages 12–15, Columbus Day weekend', kind: 'deer'};
+  const sat2Sep = nthSat(Y, 9, 2);
+  return [
+    {zone: 'S', name: 'Early antlerless deer', start: sat2Sep, end: addD(sat2Sep, 8), note: 'Certain WMUs only', kind: 'deer'},
+    {zone: 'S', name: 'Early bear', start: sat2Sep, end: addD(sat2Sep, 15), note: 'Certain WMUs only', kind: 'bear'},
+    {zone: 'S', name: 'Bowhunting', start: D(Y, 10, 1), end: addD(szGun, -1), note: 'Deer & bear', kind: 'deer'},
+    {zone: 'S', ...youth},
+    {zone: 'S', name: 'Regular firearms (gun)', start: szGun, end: szGunEnd, note: 'Deer & bear', kind: 'deer'},
+    {zone: 'S', name: 'Late bow & muzzleloader', start: addD(szGunEnd, 1), end: addD(szGunEnd, 9), note: 'Deer', kind: 'deer'},
+    {zone: 'S', name: 'Holiday deer hunt', start: D(Y, 12, 26), end: D(Y + 1, 1, 1), note: 'Late bow & muzzleloader', kind: 'deer'},
+    {zone: 'S', name: 'Fall turkey', start: nthSat(Y, 10, 3), end: addD(nthSat(Y, 10, 3), 13), note: 'Sunrise to sunset', kind: 'turkey'},
+    {zone: 'N', name: 'Bear', start: nthSat(Y, 9, 3), end: nzGunEnd, note: 'Bow, muzzleloader & gun, during those seasons', kind: 'bear'},
+    {zone: 'N', name: 'Bowhunting', start: D(Y, 9, 27), end: addD(nzGun, -1), note: 'Deer & bear', kind: 'deer'},
+    {zone: 'N', ...youth},
+    {zone: 'N', name: 'Muzzleloader', start: addD(nzGun, -7), end: addD(nzGun, -1), note: 'Deer & bear', kind: 'deer'},
+    {zone: 'N', name: 'Regular firearms (gun)', start: nzGun, end: nzGunEnd, note: 'Deer & bear', kind: 'deer'},
+    {zone: 'N', name: 'Fall turkey', start: D(Y, 10, 1), end: D(Y, 10, 14), note: 'Sunrise to sunset', kind: 'turkey'},
+    ...['S', 'N'].flatMap(zone => [
+      {zone, name: 'Youth spring turkey', start: addD(lastSat(Y + 1, 4), 0), end: addD(lastSat(Y + 1, 4), 1), note: 'Youth hunters only', kind: 'turkey'},
+      {zone, name: 'Spring turkey', start: D(Y + 1, 5, 1), end: D(Y + 1, 5, 31), note: '½ hour before sunrise to noon', kind: 'turkey'}])
+  ].map(s => ({...s, expected: Y !== VERIFIED_YEAR, end: new Date(s.end.getFullYear(), s.end.getMonth(), s.end.getDate(), 23, 59, 59)}));
+}
+let zone = store.get('zone', 'S');
+const today0 = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+const daysTo = d => Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - today0()) / 864e5);
+const sdate = (d, yr) => d.toLocaleDateString([], {month: 'short', day: 'numeric', ...(yr ? {year: 'numeric'} : {})});
+const ICON = {deer: '🦌', bear: '🐻', turkey: '🦃'};
+function seasonList() {
+  const y = new Date().getFullYear(), now = new Date();
+  const all = [y - 1, y, y + 1].filter(Y => Y >= VERIFIED_YEAR).flatMap(seasonsFor).filter(s => s.zone === zone);
+  return all.filter(s => s.end >= now && daysTo(s.start) <= 330).sort((a, b) => a.start - b.start);
+}
+function renderSeasons() {
+  const list = seasonList(), now = new Date();
+  const open = list.filter(s => s.start <= now), next = list.filter(s => s.start > now);
+  const deerOpen = open.filter(s => s.kind === 'deer');
+  // map chip: the most useful one-liner
+  const short = n => n.replace('Regular firearms (gun)', 'Gun season').replace('Late bow & muzzleloader', 'Late bow/muzz').replace('Holiday deer hunt', 'Holiday hunt');
+  const chip = deerOpen[0] ? `${short(deerOpen[0].name)} · ${daysTo(deerOpen[0].end) ? daysTo(deerOpen[0].end) + 1 + ' days left' : 'last day'}`
+    : open[0] ? `${short(open[0].name)} open` : next[0] ? `${short(next[0].name)} in ${daysTo(next[0].start)} d` : 'Seasons';
+  $('seasonTxt').textContent = chip;
+  $('seasonBtn').classList.toggle('open', !!open.length);
+  if (panels.season.hidden) return;
+  document.querySelectorAll('#zoneTabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.zone === zone));
+  const card = (s, isOpen) => `<div class="scard${isOpen ? ' open' : ''}"><b>${ICON[s.kind]} ${esc(s.name)}${s.expected ? '<span class="exp">expected</span>' : ''}</b>
+    <span>${isOpen ? (daysTo(s.end) ? `Open now · ends ${sdate(s.end)} (${daysTo(s.end) + 1} days left)` : 'Open now · last day today') : `Opens ${s.start.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})} · in ${daysTo(s.start)} day${daysTo(s.start) === 1 ? '' : 's'}`}</span></div>`;
+  $('seasonNow').innerHTML = `<h3>${open.length ? 'Open now' : 'Next up'}</h3><div class="scards">${open.length ? open.map(s => card(s, true)).join('') : next.slice(0, 1).map(s => card(s, false)).join('')}</div>`;
+  const badge = s => s.start <= now ? '<span class="sbadge open">Open</span>' : `<span class="sbadge${daysTo(s.start) <= 14 ? ' soon' : ''}">in ${daysTo(s.start)} d</span>`;
+  $('seasonList').innerHTML = `<h3>Coming up</h3><ul class="seasonlist">${list.map(s => `<li><span class="sinfo"><b>${ICON[s.kind]} ${esc(s.name)}${s.expected ? '<span class="exp">expected</span>' : ''}</b>
+    <small>${sdate(s.start)} – ${sdate(s.end, s.start.getFullYear() !== s.end.getFullYear())}${s.start.getFullYear() !== now.getFullYear() && s.start.getFullYear() === s.end.getFullYear() ? ', ' + s.start.getFullYear() : ''} · ${esc(s.note)}</small></span>${badge(s)}</li>`).join('')}</ul>
+    <p class="note">Deer & bear: legal hours are sunrise to sunset (see the Sun button for today's times).</p>`;
+}
+$('seasonBtn').onclick = () => { openPanel('season'); renderSeasons(); };
+$('zoneTabs').onclick = e => { const b = e.target.closest('button[data-zone]'); if (!b) return; zone = b.dataset.zone; store.set('zone', zone); renderSeasons(); };
+renderSeasons();
+setInterval(renderSeasons, 30 * 60e3);
 map.on('moveend', renderSun);
 setInterval(renderSun, 30e3);
 renderSun();

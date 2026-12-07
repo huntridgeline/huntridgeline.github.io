@@ -166,6 +166,20 @@ h3{margin:18px 0 8px;font-size:13px;color:var(--mute);font-weight:600}
 .seg{flex-wrap:wrap}.seg label{min-width:70px}
 @media(max-width:600px){.maplibregl-ctrl-zoom-in,.maplibregl-ctrl-zoom-out{display:none!important}}
 .sunbtn{bottom:calc(max(30px,env(safe-area-inset-bottom)) + 96px)}
+.seasonbtn{bottom:calc(max(30px,env(safe-area-inset-bottom)) + 152px)}
+.seasonbtn.open{border:2px solid #2fbf5f}
+#zoneTabs button[aria-pressed=true]{background:var(--orange);color:#1a0d03;border-color:var(--orange)}
+.seasonlist{list-style:none;margin:0 0 12px;padding:0}
+.seasonlist li{display:flex;gap:10px;align-items:center;padding:9px 2px;border-bottom:1px solid var(--line)}
+.seasonlist .sinfo{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.seasonlist .sinfo small{color:var(--mute)}
+.sbadge{flex:none;font-size:12px;font-weight:800;padding:4px 9px;border-radius:999px;background:#33443a;white-space:nowrap}
+.sbadge.open{background:#2f9e55;color:#03140a}.sbadge.soon{background:#d9a227;color:#1a1203}.sbadge.done{background:transparent;color:var(--mute);border:1px solid var(--line)}
+.exp{font-size:11px;font-weight:700;color:#f0c050;border:1px solid #6b5a22;border-radius:6px;padding:0 5px;margin-left:6px}
+.scards{display:grid;gap:8px;margin:6px 0 12px}
+.scard{border-radius:12px;padding:10px 12px;background:#1d2e24;border:1px solid var(--line)}
+.scard.open{border-color:#2f9e55;background:#16301f}
+.scard b{display:block;font-size:17px}.scard span{color:var(--mute);font-size:14px}
 .sunic{width:22px;height:22px;fill:none;stroke:#ffcf5c;stroke-width:2;stroke-linecap:round}
 .sbig{font-size:22px;font-weight:700;margin:6px 0 10px}
 .sgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
