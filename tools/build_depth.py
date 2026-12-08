@@ -27,7 +27,7 @@ REGION_BOX = {'3': (-75.2, 41.1, -73.4, 42.6), '4': (-75.5, 41.9, -73.25, 43.0),
               '9': (-79.8, 41.95, -77.7, 43.4), '1': (-74.1, 40.5, -71.8, 41.3), '2': (-74.3, 40.45, -73.6, 40.95)}
 # checked by eye and still wrong after fitting (matched the legend box, or the outline doesn't fit the drawing)
 BAD_FIT = {'weller-pond-region-5', 'upper-st-regis-lake-region-5', 'oneida-lake-east-region-7', 'oneida-lake-west-region-7',
-           'lake-bonaparte-region-6', 'prospect-park-lake-region-2', 'fourth-lake-region-3', 'effley-falls-pond-region-6'}
+           'lake-bonaparte-region-6', 'prospect-park-lake-region-2', 'fourth-lake-region-3', 'effley-falls-pond-region-6', 'canada-lake-region-5', 'echo-lake-region-3', 'great-sacandaga-lake-region-5', 'green-lake-region-4', 'honk-lake-region-3', 'keuka-lake-region-8', 'lamoka-lake-region-8', 'putnam-pond-region-5', 'wilber-lake-region-4'}
 REGION_BOX = {k: (w - 0.2, s - 0.2, e + 0.2, n + 0.2) for k, (w, s, e, n) in REGION_BOX.items()}   # loose: county lines don't follow boxes
 
 html_unescape = html.unescape
@@ -76,10 +76,26 @@ def find_lake(name, acres, box, county=None, cache=None):
         if acres:
             fs.sort(key=lambda f: abs(math.log(max(1e-6, f['properties']['AREASQKM'] * 247.105) / acres)))
             f = fs[0]; r = f['properties']['AREASQKM'] * 247.105 / acres
+            m = merge_pieces(f, fs)   # NHD splits some big lakes (Great Sacandaga) into touching pieces
+            if m: rm = m['properties']['AREASQKM'] * 247.105 / acres
+            if m and abs(math.log(rm)) < abs(math.log(r)): f, r = m, rm
             if 0.6 < r < 1.6: return f, r
             continue
         if len(fs) == 1: return fs[0], None
     return None, None
+
+def merge_pieces(f, fs):
+    from shapely.geometry import shape, mapping
+    from shapely.ops import unary_union
+    got = [shape(f['geometry'])]; rest = [shape(x['geometry']) for x in fs if x is not f]
+    while True:
+        u = unary_union(got); add = [g for g in rest if g.distance(u) < 2e-4]
+        if not add: break
+        got += add; rest = [g for g in rest if not any(g is a for a in add)]
+    if len(got) == 1: return None
+    u = unary_union(got).buffer(0)
+    return {'type': 'Feature', 'geometry': mapping(u), 'merged': len(got),
+            'properties': dict(f['properties'], AREASQKM=sum(g.area for g in got) / max(1e-12, got[0].area) * f['properties']['AREASQKM'])}
 
 GAZ = None
 def gazetteer(cache):
