@@ -40,6 +40,8 @@ const TYPES = [
 ];
 const typeOf = id => TYPES.find(t => t.id === id) || TYPES[TYPES.length - 1];
 const huntOnly = w => { const t = typeOf(w.type); return !t.fish && !t.both; };   // stands, blinds, cams…: hidden in Fish mode
+const fishOnly = w => !!typeOf(w.type).fish;   // fishing spots, ice holes, catches, launches: hidden in Hunt mode
+const pinInMode = w => mode === 'fish' ? !huntOnly(w) : !fishOnly(w);
 const pinSvg = t => `<svg viewBox="0 0 36 44"><path d="M18 43s15-14.6 15-25A15 15 0 0 0 3 18c0 10.4 15 25 15 25Z" fill="${t.color}" stroke="#fff" stroke-width="2"/><g transform="translate(6 6)" fill="none" stroke="${t.id==='other'?'#222':'#fff'}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${t.g}</g></svg>`;
 const iconSvg = t => `<svg viewBox="0 0 24 24" fill="none" stroke="${t.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${t.g}</svg>`;
 
@@ -337,7 +339,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -959,7 +961,7 @@ const saveWps = () => { store.set('wps', wps); drawMarkers(); renderList(); };
 function drawMarkers() {
   markers.forEach(m => m.remove()); markers.clear();
   for (const w of wps) {
-    const el = document.createElement('div'); el.className = 'pin' + (huntOnly(w) ? ' hunt-pin' : ''); el.innerHTML = pinSvg(typeOf(w.type)); el.title = w.name;
+    const el = document.createElement('div'); el.className = 'pin' + (huntOnly(w) ? ' hunt-pin' : '') + (fishOnly(w) ? ' fish-pin' : ''); el.innerHTML = pinSvg(typeOf(w.type)); el.title = w.name;
     const ok = windOk(w);
     if (ok !== null) { const d = document.createElement('span'); d.className = 'wdot ' + (ok ? 'good' : 'bad'); d.title = ok ? 'Good wind right now' : 'Bad wind right now'; el.appendChild(d); }
     el.addEventListener('click', ev => { ev.stopPropagation(); showWaypoint(w); });
@@ -985,10 +987,10 @@ async function showWaypoint(w) {
 }
 function renderList() {
   const f = $('wpFilter').value.toLowerCase();
-  const mine = mode === 'fish' ? wps.filter(w => !huntOnly(w)) : wps;
+  const mine = wps.filter(pinInMode);
   const items = mine.filter(w => !f || (w.name + ' ' + w.notes + ' ' + typeOf(w.type).label).toLowerCase().includes(f));
   $('wpEmpty').hidden = mine.length > 0;
-  $('wpEmpty').innerHTML = mode === 'fish' ? 'No fishing pins yet. Tap <b>Pin</b>, then tap the map where your spot is. Hunting pins show in Hunt mode.' : 'No pins yet. Tap <b>Pin</b>, then tap the map where your stand is.';
+  $('wpEmpty').innerHTML = mode === 'fish' ? 'No fishing pins yet. Tap <b>Pin</b>, then tap the map where your spot is. Hunting pins show in Hunt mode.' : 'No pins yet. Tap <b>Pin</b>, then tap the map where your stand is.' + (wps.length ? ' Fishing pins show in Fish mode.' : '');
   $('wpList').innerHTML = items.map(w => `<li data-id="${esc(w.id)}"><span class="ic">${iconSvg(typeOf(w.type))}</span><span><b>${esc(w.name)}</b><small>${esc(typeOf(w.type).label)}${w.winds?.length ? ' · winds ' + esc(w.winds.join(' ')) : ''}</small></span>${windOk(w) === null ? '' : `<span class="wtag ${windOk(w) ? 'good' : 'bad'}">${windOk(w) ? 'Good wind' : 'Bad wind'}</span>`}</li>`).join('');
 }
 $('wpFilter').oninput = renderList;
