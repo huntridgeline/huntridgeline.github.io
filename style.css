@@ -220,3 +220,17 @@ h3{margin:18px 0 8px;font-size:13px;color:var(--mute);font-weight:600}
 .me2 .arrow{position:absolute;inset:0;width:40px;height:40px;display:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
 .me2 .arrow path{fill:#2e8bff;stroke:#fff;stroke-width:3;stroke-linejoin:round}
 .me2.has-heading .arrow{display:block}.me2.has-heading .dot{display:none}
+
+/* Hunt / Fish switch */
+.modesw{display:inline-flex;align-self:flex-start;background:var(--panel);border-radius:12px;padding:3px;gap:3px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.modesw button{display:flex;align-items:center;gap:6px;border:0;background:transparent;color:var(--mute);font-weight:800;font-size:14px;padding:7px 14px;border-radius:9px}
+.modesw svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linejoin:round}
+.modesw button[aria-pressed=true]{background:var(--orange);color:#1a0d03}
+body.fish .modesw button[aria-pressed=true]{background:#29b6f6;color:#02223a}
+body.fish .hunt-only,body:not(.fish) .fish-only{display:none!important}
+.tag.fish{background:#29b6f6;color:#02223a}
+.sw.trout{background:linear-gradient(90deg,#00c853,#00bfa5,#1e88e5,#7c4dff)}
+.sw.facc{background:#ff7bc0}
+.sw.fpts{background:#1565c0;border-radius:50%}
+.sw.gau{background:#0277bd;border-radius:50%}
+.seasonlist a,.note a{color:#7fd3ff}

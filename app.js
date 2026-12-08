@@ -11,6 +11,7 @@ let offline = !navigator.onLine;
 // New York State: free tax parcels (counties that allow public sharing) and DEC state lands
 const NYS_PARCELS = 'https://gisservices.its.ny.gov/arcgis/rest/services/NYS_Tax_Parcels_Public/MapServer';
 const NYS_DEC = 'https://gisservices.dec.ny.gov/arcgis/rest/services/reference/MapServer';
+const FISH_SVC = 'https://gisservices.dec.ny.gov/arcgis/rest/services/dil/dil_water_activities/MapServer'; // trout streams, fishing rights, launches
 const NYS_WMU = 'https://gisservices.dec.ny.gov/arcgis/rest/services/dil/dil_land_activities/MapServer'; // layer 4 = Wildlife Management Units
 const exportUrl = (base, layers) => `${base}/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&dpi=96&f=image${layers ? '&layers=' + layers : ''}`;
 const $ = id => document.getElementById(id);
@@ -30,8 +31,12 @@ const TYPES = [
   {id:'bed',    label:'Bedding', color:'#9c27b0', g:'<ellipse cx="12" cy="13" rx="6" ry="4"/>'},
   {id:'sign',   label:'Scrape / rub', color:'#c62828', g:'<path d="M8 17 16 7M10 7l2 3M14 17l-2-3"/>'},
   {id:'kill',   label:'Harvest', color:'#d4a017', g:'<path d="M12 6v12M6 12h12"/><circle cx="12" cy="12" r="4"/>'},
-  {id:'park',   label:'Parking', color:'#607d8b', g:'<path d="M9 18V7h4a3 3 0 0 1 0 6H9"/>'},
-  {id:'other',  label:'Other', color:'#e0e0e0', g:'<circle cx="12" cy="12" r="2.5"/>'}
+  {id:'fspot',  label:'Fishing spot', color:'#00a6d6', fish:true, g:'<path d="M3 12c3-4 8-5 12-2l4-3v10l-4-3c-4 3-9 2-12-2Z"/><path d="M8 11h.01"/>'},
+  {id:'ice',    label:'Ice hole', color:'#7fd3ff', fish:true, g:'<circle cx="12" cy="12" r="4.5"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21"/>'},
+  {id:'catch',  label:'Catch', color:'#e91e63', fish:true, g:'<path d="M3 12c3-4 8-5 12-2l4-3v10l-4-3c-4 3-9 2-12-2Z"/><path d="m7 12 2 2 3-4"/>'},
+  {id:'launch', label:'Boat launch', color:'#1565c0', fish:true, g:'<path d="M4 15h16l-3 4H7ZM12 15V5l5 7h-5"/>'},
+  {id:'park',   label:'Parking', color:'#607d8b', both:true, g:'<path d="M9 18V7h4a3 3 0 0 1 0 6H9"/>'},
+  {id:'other',  label:'Other', color:'#e0e0e0', both:true, g:'<circle cx="12" cy="12" r="2.5"/>'}
 ];
 const typeOf = id => TYPES.find(t => t.id === id) || TYPES[TYPES.length - 1];
 const pinSvg = t => `<svg viewBox="0 0 36 44"><path d="M18 43s15-14.6 15-25A15 15 0 0 0 3 18c0 10.4 15 25 15 25Z" fill="${t.color}" stroke="#fff" stroke-width="2"/><g transform="translate(6 6)" fill="none" stroke="${t.id==='other'?'#222':'#fff'}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${t.g}</g></svg>`;
@@ -123,7 +128,11 @@ const map = new maplibregl.Map({
       rec: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       recStart: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       meas: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
-      scent: {type:'geojson', data:{type:'FeatureCollection', features:[]}}
+      scent: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
+      fishAccess: {type:'raster', tileSize:256, minzoom:10, maxzoom:14, attribution:'Fishing access: NYS DEC', tiles:[exportUrl(FISH_SVC, 'show:2')]},
+      fishStreams: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
+      fishPts: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
+      gauges: {type:'geojson', data:{type:'FeatureCollection', features:[]}}
     },
     layers: [
       {id:'usgs', type:'raster', source:'usgs', layout:{visibility:'none'}},
@@ -152,6 +161,17 @@ const map = new maplibregl.Map({
         paint:{'text-color':'#7a4520', 'text-halo-color':'rgba(255,255,255,0.9)', 'text-halo-width':1.5}},
       {id:'roads', type:'raster', source:'roads'},
       {id:'places', type:'raster', source:'places'},
+      // fishing (shown in Fish mode)
+      {id:'fish-access', type:'raster', source:'fishAccess', minzoom:10, layout:{visibility:'none'}, paint:{'raster-opacity':0.85}},
+      {id:'fish-stream-case', type:'line', source:'fishStreams', layout:{visibility:'none', 'line-cap':'round', 'line-join':'round'},
+        paint:{'line-color':'#ffffff', 'line-opacity':0.75, 'line-width':['interpolate',['linear'],['zoom'],8,3,13,6,17,9]}},
+      {id:'fish-stream', type:'line', source:'fishStreams', layout:{visibility:'none', 'line-cap':'round', 'line-join':'round'},
+        paint:{'line-color':['match',['get','MGMTCAT'],'Wild-Premier','#00c853','Wild-Quality','#00bfa5','Stocked','#1e88e5','Stocked-Extended','#7c4dff','#78909c'],
+          'line-width':['interpolate',['linear'],['zoom'],8,1.8,13,4,17,6]}},
+      {id:'fish-special', type:'line', source:'fishStreams', filter:['==',['get','SPEREGAREA'],'Y'], layout:{visibility:'none'},
+        paint:{'line-color':'#ff3d00', 'line-width':['interpolate',['linear'],['zoom'],8,1,13,2,17,3], 'line-dasharray':[1,2]}},
+      {id:'fish-stream-label', type:'symbol', source:'fishStreams', minzoom:12, layout:{visibility:'none', 'symbol-placement':'line', 'text-field':['get','WATER'], 'text-size':12, 'text-font':['Open Sans Semibold']},
+        paint:{'text-color':'#ffffff', 'text-halo-color':'#0b3d6b', 'text-halo-width':1.6}},
       {id:'arc-fill', type:'fill', source:'arcParcels', paint:{'fill-color':'#ffd23f', 'fill-opacity':0.04}},
       {id:'arc-line', type:'line', source:'arcParcels', paint:{'line-color':'#ffd23f', 'line-width':['interpolate',['linear'],['zoom'],13,0.6,17,2]}},
       {id:'scent-fill', type:'fill', source:'scent', paint:{'fill-color':['case',['get','ok'],'#ffb347','#ff4d4d'], 'fill-opacity':0.28}},
@@ -159,6 +179,12 @@ const map = new maplibregl.Map({
       {id:'off-line', type:'line', source:'offAreas', paint:{'line-color':'#7fd3ff', 'line-width':2, 'line-dasharray':[3,2], 'line-opacity':0.8}},
       {id:'acc-fill', type:'fill', source:'acc', paint:{'fill-color':'#2e8bff', 'fill-opacity':0.12}},
       {id:'acc-line', type:'line', source:'acc', paint:{'line-color':'#2e8bff', 'line-width':1, 'line-opacity':0.5}},
+      {id:'fish-pts', type:'symbol', source:'fishPts', minzoom:9, layout:{visibility:'none', 'icon-image':['concat','fi-',['get','kind']], 'icon-allow-overlap':true,
+        'text-field':['step',['zoom'],'',13,['get','label']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.4], 'text-anchor':'top', 'text-optional':true},
+        paint:{'text-color':'#ffffff', 'text-halo-color':'#0b3d6b', 'text-halo-width':1.4}},
+      {id:'gauge-pt', type:'symbol', source:'gauges', layout:{visibility:'none', 'icon-image':'fi-gauge', 'icon-allow-overlap':true,
+        'text-field':['step',['zoom'],'',9,['get','label']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.4], 'text-anchor':'top', 'text-optional':true},
+        paint:{'text-color':'#e1f5fe', 'text-halo-color':'#01579b', 'text-halo-width':1.5}},
       {id:'trk-line', type:'line', source:'tracks', layout:{'line-cap':'round', 'line-join':'round'}, paint:{'line-color':['get','color'], 'line-width':4, 'line-opacity':0.9}},
       {id:'rec-line', type:'line', source:'rec', layout:{'line-cap':'round', 'line-join':'round'}, paint:{'line-color':'#ff2d2d', 'line-width':5}},
       {id:'rec-start', type:'circle', source:'recStart', paint:{'circle-radius':7, 'circle-color':'#2fbf5f', 'circle-stroke-color':'#fff', 'circle-stroke-width':2}},
@@ -181,7 +207,7 @@ map.on('mousemove', e => showCoords(e.lngLat));
 map.on('move', () => { if (!matchMedia('(hover:hover)').matches) showCoords(map.getCenter()); });
 
 /* ---------- panels ---------- */
-const panels = {season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
+const panels = {fish: $('panelFish'), season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
 const openPanel = name => Object.entries(panels).forEach(([k, p]) => p.hidden = k !== name ? true : !p.hidden);
 $('btnLayers').onclick = () => openPanel('layers');
 $('btnList').onclick = () => { renderList(); openPanel('list'); };
@@ -189,13 +215,18 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 
 /* ---------- layer toggles ---------- */
 const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, scent:true, ex:1.5}, store.get('prefs', {}));
+let mode = store.get('mode', 'hunt') === 'fish' ? 'fish' : 'hunt';   // Hunt or Fish
+const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, facc:true, fpts:true, gauges:true, scent:true, ex:1.5}, store.get('prefs', {}));
 function applyLayers() {
   const base = offline ? (prefs.base === 'topo' ? 'topo' : 'usgs') : prefs.base;  // with no service, use what offline areas saved
   vis('usgs', base === 'usgs' || (offline && base === 'topo'));  // saved imagery shows where no topo was saved
   vis('sat', base === 'hybrid' || base === 'satellite'); vis('topo', base === 'topo'); vis('topoEsri', base === 'topo'); vis('topo-shade', base === 'topo' && !prefs.hill);
   vis('roads', base === 'hybrid'); vis('places', base === 'hybrid');
   vis('padus', prefs.pub); vis('dec', prefs.dec); vis('wmu', prefs.wmu); vis('nyscov', prefs.cov); vis('hill', prefs.hill);
+  const fish = mode === 'fish';
+  ['fish-stream-case','fish-stream','fish-special','fish-stream-label'].forEach(l => vis(l, fish && prefs.trout));
+  vis('fish-access', fish && prefs.facc); vis('fish-pts', fish && prefs.fpts); vis('gauge-pt', fish && prefs.gauges);
+  vis('wmu', prefs.wmu && !fish);
   vis('slope', prefs.slope); vis('contour-line', prefs.con); vis('contour-label', prefs.con);
   vis('topo-con', base === 'topo' && !prefs.con); vis('topo-con-label', base === 'topo' && !prefs.con);
   ['arc-fill','arc-line','rg-fill','rg-line', ...COUNTY_SERVICES.map((c, i) => 'cty' + i)].forEach(l => vis(l, prefs.par));
@@ -292,7 +323,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 36;
+const APP_VERSION = 37;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -705,6 +736,20 @@ async function identify(e) {
     } catch {}
   }
 
+  // Fish mode: public fishing rights (DEC bought the right to fish along these banks)
+  if (mode === 'fish' && map.getZoom() >= 10) {
+    try {
+      const q = new URLSearchParams({geometry:`${ll.lng},${ll.lat}`, geometryType:'esriGeometryPoint', inSR:'4326', spatialRel:'esriSpatialRelIntersects',
+        distance:'15', units:'esriSRUnit_Meter', outFields:'WATER,AGENCY,COMMENTS', returnGeometry:'true', outSR:'4326', f:'geojson'});
+      const f = (await arcQuery(`${FISH_SVC}/2`, q))[0];
+      if (f) {
+        const a = f.properties || {}; hiGeom = f.geometry || hiGeom;
+        parts.unshift(`<span class="tag fish">Public fishing access</span><h2>${esc(a.WATER || 'Stream bank')}</h2>` + kv([['Managed by', a.AGENCY], ['Notes', a.COMMENTS]]) +
+          `<p class="note">Anglers may fish along this bank (the pink strip). Stay in the strip and respect the landowner’s property beyond it.</p>`);
+      }
+    } catch {}
+  }
+
   // public land (PAD-US)
   if (prefs.pub && map.getZoom() >= 6 && !decHit) {
     try {
@@ -883,7 +928,7 @@ function dest(lng, lat, brg, m) {
 }
 function updateCones() {
   const src = map.getSource && map.getSource('scent'); if (!src) return;
-  if (!prefs.scent || wind.deg == null) return src.setData({type:'FeatureCollection', features:[]});
+  if (!prefs.scent || wind.deg == null || mode === 'fish') return src.setData({type:'FeatureCollection', features:[]});
   const down = (wind.deg + 180) % 360, len = 274;
   src.setData({type:'FeatureCollection', features: wps.filter(isStand).map(w => {
     const ring = [[w.lng, w.lat]];
@@ -938,27 +983,35 @@ $('wpList').onclick = e => {
   map.flyTo({center: [w.lng, w.lat], zoom: Math.max(map.getZoom(), 16)}); showWaypoint(w);
 };
 
-$('wpTypes').innerHTML = TYPES.map(t => `<label><input type="radio" name="wptype" value="${t.id}"><span>${iconSvg(t)}${t.label}</span></label>`).join('');
+// pin types: the ones for the current mode (Hunt or Fish), plus the pin's own type when editing
+const typesFor = cur => TYPES.filter(t => t.both || (mode === 'fish' ? t.fish : !t.fish) || t.id === cur);
+function renderTypes(cur) {
+  $('wpTypes').innerHTML = typesFor(cur).map(t => `<label><input type="radio" name="wptype" value="${t.id}"><span>${iconSvg(t)}${t.label}</span></label>`).join('');
+  document.querySelectorAll('input[name=wptype]').forEach(r => r.onchange = () => typeChanged(r));
+}
 $('wpWinds').innerHTML = DIRS.map(d => `<label><input type="checkbox" name="wpwind" value="${d}"><span>${d}</span></label>`).join('');
 const showWindSet = () => { const t = document.querySelector('input[name=wptype]:checked')?.value; $('windSet').hidden = !['stand', 'blind'].includes(t); };
 let editing = null, editLL = null;
 function editWaypoint(w, ll) {
   editing = w; editLL = w ? {lng: w.lng, lat: w.lat} : ll;
   $('dlgTitle').textContent = w ? 'Edit waypoint' : 'New waypoint';
-  $('wpName').value = w ? w.name : `Stand ${wps.filter(x => x.type === 'stand').length + 1}`;
+  const t0 = w ? w.type : mode === 'fish' ? 'fspot' : 'stand';
+  renderTypes(t0);
+  $('wpName').value = w ? w.name : `${typeOf(t0).label === 'Tree stand' ? 'Stand' : typeOf(t0).label} ${wps.filter(x => x.type === t0).length + 1}`;
   $('wpNotes').value = w ? w.notes : '';
-  document.querySelector(`input[name=wptype][value=${w ? w.type : 'stand'}]`).checked = true;
+  document.querySelector(`input[name=wptype][value=${t0}]`).checked = true;
   document.querySelectorAll('input[name=wpwind]').forEach(cb => cb.checked = !!w?.winds?.includes(cb.value));
   showWindSet();
   $('wpPos').textContent = fmt(editLL.lat, editLL.lng);
   $('wpDelete').hidden = !w; $('dlg').hidden = false; $('wpName').focus(); $('wpName').select();
 }
-document.querySelectorAll('input[name=wptype]').forEach(r => r.onchange = () => {
+const autoName = new RegExp('^(Stand|' + TYPES.map(t => t.label.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|') + ') \\d+$');
+function typeChanged(r) {
   showWindSet();
-  if (!editing && /^(Stand|Ground blind|Trail cam|Feeder|Bedding|Scrape|Harvest|Parking|Other)( \/ \w+)? \d+$/.test($('wpName').value)) {
+  if (!editing && autoName.test($('wpName').value)) {
     const t = typeOf(r.value); $('wpName').value = `${t.label} ${wps.filter(x => x.type === t.id).length + 1}`;
   }
-});
+}
 $('wpCancel').onclick = () => $('dlg').hidden = true;
 $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').hidden = true; };
 $('wpForm').onsubmit = e => {
@@ -1025,6 +1078,7 @@ $('measMe').onclick = () => { if (!me) return toast('Waiting for GPS…'); measP
 map.on('click', e => {
   if (measuring) { measPts.push({lng: e.lngLat.lng, lat: e.lngLat.lat}); drawMeas(); return; }
   if (adding) { setAdding(false); editWaypoint(null, e.lngLat); return; }
+  if (mode === 'fish' && fishClick(e)) return;
   identify(e);
 });
 
@@ -1190,6 +1244,7 @@ function renderSun() {
   if (now < first(t)) { chip = `Shooting light ${tfmt(first(t))}`; count = `Shooting light in ${dur(first(t) - now)}`; }
   else if (now < last(t)) { chip = `Last shooting light ${tfmt(last(t))}`; count = `Legal to shoot now · last shooting light in ${dur(last(t) - now)}`; }
   else { chip = `Shooting light ${tfmt(first(t2))}`; count = `Shooting is over for today · tomorrow starts at ${tfmt(first(t2))}`; }
+  if (mode === 'fish') chip = now < t.sunrise ? `Sunrise ${tfmt(t.sunrise)}` : now < t.sunset ? `Sunset ${tfmt(t.sunset)}` : `Sunrise ${tfmt(t2.sunrise)}`;
   $('sunTxt').textContent = chip;
   if (panels.sun.hidden) return;
   const after = now > last(t), show = after ? t2 : t;  // after shooting hours, show tomorrow
@@ -1366,11 +1421,12 @@ function offPlan(b) {
   for (const [z, x, y] of tilesIn(b, OFF_ZOOM.topo)) urls.push(fill(USGS_TOPO, z, x, y));
   for (const [z, x, y] of tilesIn(b, OFF_ZOOM.dem)) urls.push(fill(TERRARIUM, z, x, y));
   for (const [z, x, y] of tilesIn(b, OFF_ZOOM.dec)) urls.push(exportUrl(NYS_DEC, 'show:2').replace('{bbox-epsg-3857}', bbox3857(z, x, y)));
+  for (const [z, x, y] of tilesIn(b, [11, 14])) urls.push(exportUrl(FISH_SVC, 'show:2').replace('{bbox-epsg-3857}', bbox3857(z, x, y)));
   urls.push('https://demotiles.maplibre.org/font/Open%20Sans%20Semibold/0-255.pbf');
   return urls;
 }
 function estimate() {
-  const b = viewArea(), n = countTiles(b, OFF_ZOOM.img) + countTiles(b, OFF_ZOOM.topo) + countTiles(b, OFF_ZOOM.dem) + countTiles(b, OFF_ZOOM.dec);
+  const b = viewArea(), n = countTiles(b, OFF_ZOOM.img) + countTiles(b, OFF_ZOOM.topo) + countTiles(b, OFF_ZOOM.dem) + countTiles(b, OFF_ZOOM.dec) + countTiles(b, [11, 14]);
   const miles = ((b.e - b.w) * 69 * Math.cos((b.n + b.s) / 2 * Math.PI / 180)) * ((b.n - b.s) * 69);
   return {b, n, miles, bytes: n * 28000};
 }
@@ -1672,6 +1728,250 @@ else if (!store.get('compassAsked', false)) setTimeout(() => toast('Tip: tap GPS
 /* ---------- installable app ---------- */
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
+
+/* ---------- fishing ---------- */
+// NY statewide freshwater seasons, from DEC "Statewide Regulations Effective April 1, 2026".
+// open: [month, day] to [month, day] (can wrap past New Year). cr: catch & release (artificial lures only) the rest of the year.
+const FISH_REG_YEAR = 2026;
+const FISH_SEASONS = [
+  {name: 'Trout in streams', open: [[4, 1], [10, 15]], size: 'Any size', limit: '5 (only 2 over 12")', cr: true},
+  {name: 'Brown & rainbow trout, splake (lakes & ponds)', all: true, size: 'Any size', limit: '5 (only 2 over 12")'},
+  {name: 'Brook trout (lakes & ponds)', open: [[4, 1], [10, 15]], size: 'Any size', limit: '5'},
+  {name: 'Lake trout', open: [[4, 1], [10, 15]], size: '21"', limit: '3'},
+  {name: 'Landlocked Atlantic salmon', all: true, size: '15"', limit: '3'},
+  {name: 'Black bass (largemouth & smallmouth)', open: [[6, 15], [11, 30]], size: '12"', limit: '5', cr: true},
+  {name: 'Walleye', open: [[5, 1], [3, 15]], size: '15"', limit: '5'},
+  {name: 'Northern pike', open: [[5, 1], [3, 15]], size: '18"', limit: '5'},
+  {name: 'Pickerel', open: [[5, 1], [3, 15]], size: '15"', limit: '5'},
+  {name: 'Tiger muskellunge', open: [[5, 1], [3, 15]], size: '30"', limit: '1'},
+  {name: 'Muskellunge', open: [[6, 1], [11, 30]], size: '40"', limit: '1'},
+  {name: 'Yellow perch', all: true, size: 'Any size', limit: '50'},
+  {name: 'Crappie', all: true, size: '10"', limit: '25'},
+  {name: 'Sunfish (bluegill, pumpkinseed, redbreast)', all: true, size: 'Any size', limit: '25'},
+  {name: 'Lake whitefish', all: true, size: 'Any size', limit: '5'}
+];
+const mdNum = ([m, d]) => m * 100 + d;
+function fishStatus(f, when = new Date()) {
+  if (f.all) return {state: 'open', text: 'Open all year'};
+  const md = (when.getMonth() + 1) * 100 + when.getDate(), a = mdNum(f.open[0]), b = mdNum(f.open[1]);
+  const inSeason = a <= b ? md >= a && md <= b : md >= a || md <= b;
+  const dt = ([m, d], add = 0) => { const x = new Date(when.getFullYear(), m - 1, d + add); return x; };
+  // next date (on or after today) with this month/day
+  const next = ([m, d], add = 0) => { let x = dt([m, d], add); if (x < today0()) x = new Date(x.getFullYear() + 1, x.getMonth(), x.getDate()); return x; };
+  const fmtD = x => x.toLocaleDateString([], {month: 'short', day: 'numeric'});
+  if (inSeason) { const e = next(f.open[1]); return {state: 'open', text: `Open · closes ${fmtD(e)}${daysTo(e) <= 30 ? ` (${daysTo(e)} d)` : ''}`}; }
+  const o = next(f.open[0]);
+  return {state: f.cr ? 'cr' : 'closed', text: `${f.cr ? 'Catch & release only, artificial lures' : 'Closed'} · opens ${fmtD(o)} (${daysTo(o)} d)`};
+}
+function renderFish() {
+  const st = FISH_SEASONS.map(f => ({f, s: fishStatus(f)}));
+  const open = st.filter(x => x.s.state === 'open'), cr = st.filter(x => x.s.state === 'cr'), closed = st.filter(x => x.s.state === 'closed');
+  const soon = st.filter(x => x.s.state === 'open' && !x.f.all).map(x => ({x, d: daysTo((() => { const [m, d] = x.f.open[1]; let e = new Date(new Date().getFullYear(), m - 1, d); if (e < today0()) e.setFullYear(e.getFullYear() + 1); return e; })())})).filter(y => y.d <= 21).sort((a, b) => a.d - b.d)[0];
+  const ice = [11, 0, 1, 2].includes(new Date().getMonth());
+  $('fishTxt').textContent = soon ? `${soon.x.f.name.split(' (')[0]} closes in ${soon.d} d` : ice ? `Ice season · ${open.length} open` : `Fishing · ${open.length} open`;
+  if (panels.fish.hidden) return;
+  const row = x => `<li><span class="sinfo"><b>${esc(x.f.name)}</b><small>${esc(x.s.text)} · ${x.f.size === 'Any size' ? 'no minimum' : 'min ' + esc(x.f.size)} · limit ${esc(x.f.limit)}</small></span>
+    <span class="sbadge ${x.s.state === 'open' ? 'open' : x.s.state === 'cr' ? 'soon' : 'done'}">${x.s.state === 'open' ? 'Open' : x.s.state === 'cr' ? 'C&amp;R' : 'Closed'}</span></li>`;
+  $('fishNow').innerHTML = (ice ? `<div class="scard"><b>🧊 Ice fishing</b><span>Allowed on most lakes and ponds; some trout waters ban it (check special regulations). Stay off ice under about 4 inches of solid clear ice, and check it often as you walk.</span></div>` : '') +
+    `<h3>Open now</h3><ul class="seasonlist">${open.map(row).join('')}</ul>` +
+    (cr.length ? `<h3>Catch &amp; release only right now</h3><ul class="seasonlist">${cr.map(row).join('')}</ul>` : '') +
+    (closed.length ? `<h3>Closed right now</h3><ul class="seasonlist">${closed.map(row).join('')}</ul>` : '') +
+    `<p class="note">New York statewide rules (DEC, effective April 1, ${FISH_REG_YEAR}). Many waters have special rules that change these, so tap a trout stream on the map for its rules, or check
+     <a href="https://dec.ny.gov/things-to-do/freshwater-fishing/regulations" target="_blank" rel="noopener">DEC fishing regulations ↗</a>. Anglers 16 and older need a NY fishing license.</p>`;
+}
+
+/* DEC fishing data: the whole state is small, so it's downloaded once and kept on the phone (works with no service) */
+const FISH_KEY = 'https://ridgeline.fish/dec-water-v1.json';
+let fishData = null, fishLoading = null;
+async function fetchAllGeo(layer, fields, extra = '') {
+  const out = [];
+  for (let off = 0; off < 20000; off += 1000) {
+    const j = await (await fetch(`${FISH_SVC}/${layer}/query?where=1%3D1&outFields=${fields}&outSR=4326&geometryPrecision=5&resultOffset=${off}&resultRecordCount=1000${extra}&f=geojson`)).json();
+    if (!j.features) throw new Error('fishing data');
+    out.push(...j.features.filter(f => f.geometry));
+    if (!(j.exceededTransferLimit || j.properties?.exceededTransferLimit) && j.features.length < 1000) break;
+  }
+  return out;
+}
+const pointLabel = (k, p) => k === 'launch' ? (p.WATERBODY || 'Boat launch') : k === 'pier' ? (p.NAME || 'Fishing pier') : 'Angler parking';
+function drawFish() {
+  if (!fishData || !map.getSource('fishStreams')) return;
+  map.getSource('fishStreams').setData({type: 'FeatureCollection', features: fishData.streams});
+  map.getSource('fishPts').setData({type: 'FeatureCollection', features: fishData.pts.map(f => ({...f, properties: {...f.properties, label: pointLabel(f.properties.kind, f.properties)}}))});
+}
+function loadFish(force) {
+  if (fishLoading && !force) return fishLoading;
+  return fishLoading = (async () => {
+    if (!fishData) { try { const r = await caches.match(FISH_KEY); if (r) { fishData = await r.json(); drawFish(); } } catch {} }
+    if (offline || (fishData && !force && Date.now() - fishData.at < 7 * 864e5)) return;
+    try {
+      const tag = (fs, kind) => fs.map(f => ({...f, properties: {...f.properties, kind}}));
+      const [streams, park, pier, launch] = await Promise.all([
+        fetchAllGeo(0, '*', '&maxAllowableOffset=0.00004'),
+        fetchAllGeo(3, 'OBJECTID,WATER,AGENCY,COMMENTS'),
+        fetchAllGeo(4, 'NAME,FACILITY,DESCRIP,NOTES,ACCESSIBLE'),
+        fetchAllGeo(5, 'COUNTY,WATERBODY,TOWN,MAPS,ACCESS_TYP,PARK,INVASIVE,COMMENTS,AGENCY,UNIV_ACCES,WEBLINK')]);
+      fishData = {at: Date.now(), streams, pts: [...tag(park, 'park'), ...tag(pier, 'pier'), ...tag(launch, 'launch')]};
+      drawFish();
+      if ('caches' in window) (await caches.open('ridgeline-fish')).put(FISH_KEY, new Response(JSON.stringify(fishData)));
+    } catch { if (!fishData) toast('Couldn’t load fishing spots. They’ll load when you have service.'); }
+    finally { fishLoading = null; }
+  })();
+}
+
+/* USGS stream gauges: live flow, water level and water temperature */
+const USGS_IV = 'https://waterservices.usgs.gov/nwis/iv/';
+const gauges = new Map(Object.entries(store.get('gauges', {})));   // site -> latest readings (kept for no service)
+let gaugeAt = 0, gaugeBox = null;
+const cToF = c => Math.round(c * 9 / 5 + 32);
+function gaugeLabel(g) {
+  return [g.flow != null ? `${Math.round(g.flow).toLocaleString()} cfs` : g.height != null ? `${g.height} ft` : '', g.temp != null ? `${cToF(g.temp)}°F` : ''].filter(Boolean).join(' · ');
+}
+function drawGauges() {
+  map.getSource('gauges')?.setData({type: 'FeatureCollection', features: [...gauges.values()].map(g => ({type: 'Feature', properties: {site: g.site, label: gaugeLabel(g)}, geometry: {type: 'Point', coordinates: [g.lng, g.lat]}}))});
+}
+async function fetchGauges(force) {
+  if (mode !== 'fish' || !prefs.gauges || offline || map.getZoom() < 7.5) return;
+  const b = map.getBounds(), w = Math.max(b.getWest(), -80), e = Math.min(b.getEast(), -71.5), so = Math.max(b.getSouth(), 40.4), n = Math.min(b.getNorth(), 45.1);
+  if (w >= e || so >= n) return;
+  const inside = gaugeBox && w >= gaugeBox[0] && so >= gaugeBox[1] && e <= gaugeBox[2] && n <= gaugeBox[3];
+  if (!force && inside && Date.now() - gaugeAt < 15 * 60e3) return;
+  // ask for a bit more than the screen so small moves don't need a new request
+  const pw = (e - w) * 0.3, ph = (n - so) * 0.3, box = [w - pw, so - ph, e + pw, n + ph].map(v => +v.toFixed(4));
+  try {
+    const j = await (await fetch(`${USGS_IV}?format=json&bBox=${box.join(',')}&parameterCd=00060,00065,00010&siteStatus=active`)).json();
+    for (const ts of j.value?.timeSeries || []) {
+      const si = ts.sourceInfo, site = si.siteCode[0].value, v = ts.values?.[0]?.value?.at(-1);
+      if (!v || +v.value <= -999999) continue;
+      const g = gauges.get(site) || {site, name: si.siteName, lat: si.geoLocation.geogLocation.latitude, lng: si.geoLocation.geogLocation.longitude};
+      const code = ts.variable.variableCode[0].value, val = +v.value;
+      if (code === '00060') g.flow = val; else if (code === '00065') g.height = val; else if (code === '00010') g.temp = val;
+      g.time = v.dateTime; gauges.set(site, g);
+    }
+    gaugeAt = Date.now(); gaugeBox = box;
+    const keep = [...gauges.entries()].slice(-400); store.set('gauges', Object.fromEntries(keep));
+    drawGauges();
+  } catch {}
+}
+const title = s => String(s || '').toLowerCase().replace(/\b(ny|nr|blw|abv|usgs)\b|\b\w/g, m => ({ny: 'NY', nr: 'near', blw: 'below', abv: 'above', usgs: 'USGS'}[m] || m.toUpperCase()));
+async function showGauge(site) {
+  const g = gauges.get(site); if (!g) return;
+  setHi(null);
+  const base = `<span class="tag fish">Stream gauge · USGS</span><h2>${esc(title(g.name))}</h2>`;
+  const render = (trend, norm) => showInfo(base + kv([
+    ['Flow', g.flow != null ? `${Math.round(g.flow).toLocaleString()} cubic ft/sec${trend.flow ? ' · ' + trend.flow : ''}` : ''],
+    ['Compared to normal', norm],
+    ['Water level', g.height != null ? `${g.height} ft${trend.height ? ' · ' + trend.height : ''}` : ''],
+    ['Water temp', g.temp != null ? `${cToF(g.temp)}°F (${g.temp}°C)` : ''],
+    ['Reading', g.time ? new Date(g.time).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) : ''],
+    ['From you', me ? distBearing(me, g) : '']
+  ]) + `<p class="note">Higher, rising water is often muddy and fast; trout fishing is usually best near or a bit below normal flow.</p>
+    <div class="btnrow"><a class="linkbtn" href="https://waterdata.usgs.gov/monitoring-location/${encodeURIComponent(site)}/" target="_blank" rel="noopener">USGS page ↗</a></div>`);
+  render({}, offline ? '' : 'Checking…');
+  if (offline) return;
+  let trend = {}, norm = '';
+  try {
+    const j = await (await fetch(`${USGS_IV}?format=json&sites=${encodeURIComponent(site)}&parameterCd=00060,00065&period=PT24H`)).json();
+    for (const ts of j.value?.timeSeries || []) {
+      const vals = ts.values?.[0]?.value || []; if (vals.length < 2) continue;
+      const a = +vals[0].value, z = +vals.at(-1).value, ch = a ? (z - a) / Math.abs(a) : 0;
+      const word = Math.abs(ch) < 0.05 ? 'steady' : ch > 0 ? 'rising' : 'falling';
+      trend[ts.variable.variableCode[0].value === '00060' ? 'flow' : 'height'] = `${word} (24 h)`;
+    }
+  } catch {}
+  if (g.flow != null) {
+    try {
+      const t = await (await fetch(`https://waterservices.usgs.gov/nwis/stat/?format=rdb&sites=${encodeURIComponent(site)}&statReportType=daily&statTypeCd=median&parameterCd=00060`)).text();
+      const now = new Date(), rows = t.split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split('\t'));
+      const hdr = rows[0] || [], iM = hdr.indexOf('month_nu'), iD = hdr.indexOf('day_nu'), iV = hdr.indexOf('p50_va');
+      const r = rows.find(r => +r[iM] === now.getMonth() + 1 && +r[iD] === now.getDate());
+      if (r && +r[iV] > 0) {
+        const pct = g.flow / +r[iV];
+        norm = `${pct > 1.5 ? 'High' : pct > 1.15 ? 'Above normal' : pct < 0.6 ? 'Low' : pct < 0.85 ? 'Below normal' : 'About normal'} · usually about ${Math.round(+r[iV]).toLocaleString()} cfs today (${Math.round(pct * 100)}%)`;
+      }
+    } catch {}
+  }
+  if (!$('info').hidden && $('infoBody').innerHTML.includes(esc(title(g.name)))) render(trend, norm);
+}
+
+function streamHtml(p) {
+  const stock = p.TOTALTROUT ? `${Number(p.TOTALTROUT).toLocaleString()} ${String(p.STOCKEDSPECIES || 'trout').replace(/,\s*$/, '').toLowerCase()}${p.SCHEDULE ? ' · ' + p.SCHEDULE : ''}` : '';
+  const cat = {'Wild-Premier': 'Wild trout (premier)', 'Wild-Quality': 'Wild trout (quality)', 'Stocked': 'Stocked', 'Stocked-Extended': 'Stocked (extended)'}[p.MGMTCAT] || p.MGMTCAT;
+  return `<span class="tag fish">Trout stream</span><h2>${esc(p.WATER || 'Trout stream')}</h2>` + kv([
+    ['Type', cat], ['Section', p.DESCRIPTION], ['Length', p.LENGTH_MILES ? (+p.LENGTH_MILES).toFixed(1) + ' mi' : ''],
+    ['Keep fish', p.HARVESTREG], ['Catch & release', p.CRREG], ['Restrictions', p.RESTRICTIONS],
+    ['Stocked (spring)', stock], ['Special rules', p.SPEREGAREA === 'Y' ? 'Yes, check DEC special regulations for this section' : '']
+  ]) + (p.COMMENTS ? `<p class="note">${esc(p.COMMENTS)}</p>` : '') +
+  `<div class="btnrow"><a class="linkbtn" href="https://dec.ny.gov/things-to-do/freshwater-fishing/regulations/inland-trout-stream-regulations" target="_blank" rel="noopener">Trout stream rules ↗</a></div>`;
+}
+function pointHtml(p) {
+  if (p.kind === 'launch') return `<span class="tag fish">Boat launch</span><h2>${esc(p.WATERBODY || 'Boat launch')}</h2>` + kv([
+    ['Launch', p.ACCESS_TYP], ['Town', [p.TOWN, p.COUNTY && p.COUNTY + ' County'].filter(Boolean).join(', ')], ['Parking', p.PARK ? p.PARK + ' spots' : ''],
+    ['Run by', p.AGENCY], ['Accessible', p.UNIV_ACCES === 'Y' ? 'Yes' : ''], ['Invasive species', p.INVASIVE], ['Notes', p.COMMENTS]]) +
+    `<div class="btnrow">${p.MAPS ? `<a class="linkbtn" href="${esc(p.MAPS)}" target="_blank" rel="noopener">Directions ↗</a>` : ''}${/^https:/.test(p.WEBLINK || '') ? `<a class="linkbtn" href="${esc(p.WEBLINK)}" target="_blank" rel="noopener">DEC page ↗</a>` : ''}</div>`;
+  if (p.kind === 'pier') return `<span class="tag fish">Fishing pier</span><h2>${esc(p.NAME || 'Fishing pier')}</h2>` + kv([['Where', p.FACILITY], ['About', p.DESCRIP], ['Notes', p.NOTES], ['Accessible', p.ACCESSIBLE === 'Y' ? 'Yes' : '']]);
+  return `<span class="tag fish">Angler parking</span><h2>${esc(p.WATER || 'Angler parking')}</h2>` + kv([['Run by', p.AGENCY], ['Notes', p.COMMENTS]]) +
+    `<p class="note">Parking for public fishing access on this stream.</p>`;
+}
+function fishClick(e) {
+  const pad = 12, box = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
+  const lyr = ['gauge-pt', 'fish-pts', 'fish-stream'].filter(l => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none');
+  if (!lyr.length) return false;
+  const hits = map.queryRenderedFeatures(box, {layers: lyr});
+  const g = hits.find(h => h.layer.id === 'gauge-pt'), pt = hits.find(h => h.layer.id === 'fish-pts'), st = hits.find(h => h.layer.id === 'fish-stream');
+  const ll = e.lngLat, foot = () => `<div class="btnrow"><button class="primary" id="pinHere">Drop pin here</button><button id="ownerHere">Who owns this land?</button></div>`;
+  const wire = () => { $('pinHere').onclick = () => { $('info').hidden = true; editWaypoint(null, ll); }; $('ownerHere').onclick = () => identify(e); };
+  if (g) { showGauge(g.properties.site); return true; }
+  if (pt) { setHi(null); showInfo(pointHtml(pt.properties) + foot()); wire(); return true; }
+  if (st) {
+    const full = fishData?.streams.find(f => f.properties.OBJECTID === st.properties.OBJECTID);
+    setHi(full ? full.geometry : st.geometry);
+    showInfo(streamHtml(st.properties) + foot()); wire(); return true;
+  }
+  return false;
+}
+
+/* map icons for launches, piers, parking and gauges (drawn here, so nothing extra to download) */
+function addFishIcons() {
+  const icon = (id, bg, d, fillShape) => {
+    if (map.hasImage(id)) return;
+    const S = 48, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d');
+    g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 3, 0, 7); g.fillStyle = bg; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+    g.save(); g.translate(S / 2 - 15, S / 2 - 15); g.scale(30 / 24, 30 / 24);
+    const p = new Path2D(d); g.lineWidth = 2.4; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#fff';
+    if (fillShape) { g.fillStyle = '#fff'; g.fill(p); } else g.stroke(p);
+    g.restore();
+    map.addImage(id, g.getImageData(0, 0, S, S), {pixelRatio: 2});
+  };
+  icon('fi-launch', '#1565c0', 'M4 15h16l-3 4H7ZM12 15V5l5 7h-5', false);
+  icon('fi-pier', '#00897b', 'M4 9h16M7 9v10M12 9v10M17 9v10', false);
+  icon('fi-park', '#546e7a', 'M9 18V6h4a3 3 0 0 1 0 6H9', false);
+  icon('fi-gauge', '#0277bd', 'M4 10c2-2 3-2 5 0s3 2 5 0 3-2 5 0M4 15c2-2 3-2 5 0s3 2 5 0 3-2 5 0', false);
+}
+
+/* Hunt / Fish switch */
+function setMode(m, quiet) {
+  mode = m === 'fish' ? 'fish' : 'hunt'; store.set('mode', mode);
+  document.body.classList.toggle('fish', mode === 'fish');
+  document.querySelectorAll('#modeSw button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+  if (panels.season && mode === 'fish') panels.season.hidden = true;
+  if (panels.fish && mode === 'hunt') panels.fish.hidden = true;
+  if (map.style && map.style._loaded) { applyLayers(); updateCones(); if (mode === 'fish') { addFishIcons(); loadFish(); fetchGauges(); drawGauges(); } }
+  renderSun(); renderFish();
+  if (!quiet) toast(mode === 'fish' ? 'Fish mode · trout streams, launches, stream gauges' : 'Hunt mode');
+}
+$('modeSw').onclick = e => { const b = e.target.closest('button[data-mode]'); if (b && b.dataset.mode !== mode) setMode(b.dataset.mode); };
+$('fishBtn').onclick = () => { openPanel('fish'); renderFish(); };
+[['ovTrout', 'trout'], ['ovFacc', 'facc'], ['ovFpts', 'fpts'], ['ovGauges', 'gauges']].forEach(([id, k]) => {
+  $(id).checked = prefs[k]; $(id).onchange = e => { prefs[k] = e.target.checked; applyLayers(); if (k === 'gauges') fetchGauges(true); };
+});
+map.on('moveend', () => fetchGauges());
+setInterval(() => fetchGauges(true), 15 * 60e3);
+setInterval(renderFish, 30 * 60e3);
+document.body.classList.toggle('fish', mode === 'fish');
+document.querySelectorAll('#modeSw button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+renderFish();
+
 /* ---------- start ---------- */
 // Start as soon as the map's layers exist. The full 'load' event waits for every imagery
 // picture, which can take minutes on one bar of signal and held up the property lines.
@@ -1684,6 +1984,7 @@ function startup() {
   loadSavedParcels().then(() => { renderOff(); if (offline) setOffline(true); });
   countyReady = Promise.all(COUNTY_SERVICES.map(discoverCounty));
   if (store.get('3d', false)) set3d(true);
+  if (mode === 'fish') setMode('fish', true);
   // a county server that was down at startup gets tried again every 2 minutes
   setInterval(() => COUNTY_SERVICES.forEach((c, i) => { if (!c.mode && /not reachable/.test(c.status) && !offline) discoverCounty(c, i); }), 120e3);
   if (!pcfg.src) toast('Tip: open Layers to connect parcel owner data');
