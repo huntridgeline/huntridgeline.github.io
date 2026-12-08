@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ridgeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=40">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=40">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=41">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=41">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ridgeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=40">
+<link rel="stylesheet" href="style.css?v=41">
 </head>
 <body>
 <div id="map"></div>
@@ -61,6 +61,7 @@
 <div id="chips" class="chips">
 <button id="wmuBtn" class="windbtn hunt-only" title="Wildlife Management Unit" hidden><svg viewBox="0 0 24 24" class="sunic"><path d="M12 22s7-7.2 7-12a7 7 0 1 0-14 0c0 4.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg><span id="wmuTxt">WMU</span></button>
 <button id="finderBtn" class="windbtn seasonbtn fish-only" title="Find lakes and fishing spots"><svg viewBox="0 0 24 24" class="sunic"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 6 6"/></svg><span>Find spots</span></button>
+<button id="repBtn" class="windbtn seasonbtn fish-only" title="Fishing reports and ice"><svg viewBox="0 0 24 24" class="sunic"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg><span>Reports</span></button>
 <button id="fishBtn" class="windbtn seasonbtn fish-only" title="Fishing seasons"><svg viewBox="0 0 24 24" class="sunic"><path d="M3 12c3-4 8-5 12-2l4-3v10l-4-3c-4 3-9 2-12-2Z"/></svg><span id="fishTxt">Fishing</span></button>
 <button id="seasonBtn" class="windbtn seasonbtn hunt-only" title="Hunting seasons"><svg viewBox="0 0 24 24" class="sunic"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span id="seasonTxt">Seasons</span></button>
 <button id="wxBtn" class="windbtn" title="Weather and pressure"><svg viewBox="0 0 24 24" class="sunic"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6 11a3.5 3.5 0 0 0 1 7Z"/></svg><span id="wxTxt">Weather…</span></button>
@@ -164,6 +165,12 @@
 </aside>
 
 <!-- Seasons -->
+<aside id="panelReports" class="panel" hidden>
+  <div class="phead"><h2>Fishing reports</h2><button class="x" data-close>&times;</button></div>
+  <div id="repBody"></div>
+  <div class="btnrow"><button id="repRefresh">Refresh</button></div>
+</aside>
+
 <aside id="panelWx" class="panel" hidden>
   <div class="phead"><h2>Weather &amp; pressure</h2><button class="x" data-close>&times;</button></div>
   <div id="wxBody"><p class="note">Loading weather…</p></div>
@@ -253,6 +260,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=40"></script>
+<script src="app.js?v=41"></script>
 </body>
 </html>

@@ -274,3 +274,12 @@ details summary{cursor:pointer;color:var(--mute);font-weight:700;margin:6px 0}
 .wxhours li small{color:var(--mute)}
 table.wxdays{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px}
 table.wxdays td{padding:6px 4px;border-bottom:1px solid var(--line)}
+
+/* reports */
+details.news{border-bottom:1px solid var(--line);padding:8px 0}
+details.news summary{display:flex;flex-direction:column;gap:2px;cursor:pointer;list-style:none}
+details.news summary::-webkit-details-marker{display:none}
+details.news summary small{color:var(--mute)}
+details.news .linkbtn{display:inline-block;margin-top:4px}
+#repWx{cursor:pointer}
+.scard.wxout b small{font-weight:400;color:var(--mute)}

@@ -216,7 +216,7 @@ map.on('mousemove', e => showCoords(e.lngLat));
 map.on('move', () => { if (!matchMedia('(hover:hover)').matches) showCoords(map.getCenter()); });
 
 /* ---------- panels ---------- */
-const panels = {wx: $('panelWx'), finder: $('panelFinder'), fish: $('panelFish'), season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
+const panels = {reports: $('panelReports'), wx: $('panelWx'), finder: $('panelFinder'), fish: $('panelFish'), season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
 const openPanel = name => Object.entries(panels).forEach(([k, p]) => p.hidden = k !== name ? true : !p.hidden);
 $('btnLayers').onclick = () => openPanel('layers');
 $('btnList').onclick = () => { renderList(); openPanel('list'); };
@@ -332,7 +332,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -2019,7 +2019,8 @@ function showWater(id) {
   if (w.ice && !w.lake && !s) {   // an ice-fishing water with no other details
     showInfo(`<span class="tag fish">Ice fishing</span><h2>${esc(w.n)}</h2>` + kv([['Where', [w.ice.t, w.ice.c && w.ice.c + ' County'].filter(Boolean).join(', ')], ['From you', me ? distBearing(me, w) : '']]) +
       (w.ice.spt ? `<div class="spchips">${w.ice.spt.split(/,\s*/).filter(Boolean).map(x => `<span>${esc(x.trim())}</span>`).join('')}</div>` : '') + iceSection(w.ice) +
-      `<div class="btnrow">${w.ice.map ? `<a class="linkbtn" href="${esc(w.ice.map)}" target="_blank" rel="noopener">Depth map ↗</a>` : ''}</div>`);
+      `<div class="btnrow">${w.ice.map ? `<a class="linkbtn" href="${esc(w.ice.map)}" target="_blank" rel="noopener">Depth map ↗</a>` : ''}</div>` + reportLinks(w.n));
+    iceForWater(w);
     return;
   }
   showInfo(`<span class="tag fish">${w.lake ? (/pond/i.test(w.n) ? 'Pond' : /river|creek|kill|brook/i.test(w.n) ? 'Stream' : 'Lake') : s?.k === 's' ? 'Stocked stream' : 'Stocked water'}</span><h2>${esc(w.n)}</h2>` +
@@ -2029,9 +2030,10 @@ function showWater(id) {
     (l.sp?.length ? `<div class="spchips">${l.sp.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : '') +
     (l.tip ? `<p class="note">${esc(l.tip)}</p>` : '') + (l.mgmt ? `<p class="note">${esc(l.mgmt)}</p>` : '') +
     (l.acc ? `<details><summary>Access</summary><p class="note">${esc(l.acc)}</p></details>` : '') +
-    iceSection(w.ice) + stockSummary(s) +
+    (w.ice ? iceSection(w.ice) : l.ice === 'yes' && !isStream(w.n) && iceSeason() ? '<div id="iceEst"><p class="note">Working out an ice estimate…</p></div>' : '') + stockSummary(s) +
     `<div class="btnrow">${l.map || w.ice?.map ? `<a class="linkbtn" href="${esc(l.map || w.ice.map)}" target="_blank" rel="noopener">Depth map ↗</a>` : ''}${l.u ? `<a class="linkbtn" href="${esc(l.u)}" target="_blank" rel="noopener">DEC page ↗</a>` : ''}</div>
-     <div class="btnrow"><button class="primary" id="pinHere">Drop pin here</button></div>`);
+     ${reportLinks(w.n)}<div class="btnrow"><button class="primary" id="pinHere">Drop pin here</button></div>`);
+  if (w.ice || (l.ice === 'yes' && !isStream(w.n))) iceForWater(w);
   $('pinHere').onclick = () => { $('info').hidden = true; editWaypoint(null, {lng: w.lng, lat: w.lat}); };
 }
 
@@ -2040,7 +2042,7 @@ const mapsTo = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat}
 function iceSection(e) {
   if (!e) return '';
   const pts = e.pts || [];
-  return `<div class="scard ice"><b>🧊 Ice fishing allowed</b><span>${e.acc ? 'Access: ' + esc(e.acc) : ''}</span>
+  return `${iceSeason() ? '<div id="iceEst"><p class="note">Working out an ice estimate…</p></div>' : ''}<div class="scard ice"><b>🧊 Ice fishing allowed</b><span>${e.acc ? 'Access: ' + esc(e.acc) : ''}</span>
     ${pts.length ? `<span>${plural(pts.length, 'public parking spot')} marked on the map (blue P).</span>` : `<span>No parking lot is mapped for this lake.</span>
       ${e.acc ? `<a class="linkbtn" href="${mapsSearch(e.acc.split(/[;·]/)[0], e.t || e.n)}" target="_blank" rel="noopener">Find this access in Maps ↗</a>` : ''}`}</div>`;
 }
@@ -2051,9 +2053,12 @@ function showIce(wi, pi) {
   showInfo(`<span class="tag ice">Ice fishing access</span><h2>${esc(e.n)}</h2>` + kv([
     ['Parking', p.k === 'launch' ? `Boat launch (${p.nm.toLowerCase()})` : p.nm], ['Spots', p.sp ? p.sp + ' cars' : ''], ['Run by', p.by], ['Notes', p.note],
     ['DEC access note', e.acc], ['From you', me ? distBearing(me, p) : '']]) +
+    (iceSeason() ? '<div id="iceEst"><p class="note">Working out an ice estimate…</p></div>' : '') +
     `<p class="note">⚠️ Not every lot is plowed in winter. Check ice yourself: stay off anything under about 4 inches of solid clear ice.</p>
     <div class="btnrow"><a class="linkbtn" href="${mapsTo(p)}" target="_blank" rel="noopener">Directions ↗</a>${w ? '<button id="iceLake">Lake info</button>' : ''}<button id="icePin">Drop pin here</button></div>`);
   if (w) $('iceLake').onclick = () => showWater(w.id);
+  if (iceSeason()) iceForWater(w || {lat: p.lat, lng: p.lng, n: e.n, lake: null});
+  $('infoBody').insertAdjacentHTML('beforeend', reportLinks(e.n));
   $('icePin').onclick = () => { $('info').hidden = true; editWaypoint(null, {lng: p.lng, lat: p.lat}); };
 }
 
@@ -2093,6 +2098,155 @@ function renderFinder() {
 const stockName = sp => ({'Brown Trout': 'Brown trout', 'Rainbow Trout': 'Rainbow trout', 'Brook Trout': 'Brook trout', 'Lake Trout': 'Lake trout', 'Walleye': 'Walleye', 'Tiger Muskellunge': 'Tiger muskellunge',
   'Muskellunge': 'Muskellunge', 'Splake': 'Splake', 'Landlocked Atlantic Salmon': 'Landlocked salmon', 'Atlantic Salmon': 'Landlocked salmon', 'Steelhead': 'Rainbow trout', 'Lake Sturgeon': 'Lake sturgeon'}[sp] || sp);
 $('finderBtn').onclick = () => { openPanel('finder'); renderFinder(); };
+
+/* ---------- fishing reports: ice estimate, water, stocking, DEC news ---------- */
+// Ice thickness ESTIMATE from air temperature (freezing degree-days, Stefan's formula as used by the US Army
+// Cold Regions lab): thickness (in) ≈ a × √(°F-days below 32 since the lake froze). Not a measurement.
+const iceWx = store.get('iceWx', {});
+async function iceTemps(lat, lng) {
+  const key = `${(Math.round(lat * 4) / 4).toFixed(2)},${(Math.round(lng * 4) / 4).toFixed(2)}`, c = iceWx[key];
+  if (c && (offline || Date.now() - c.at < 6 * 3600e3)) return c;
+  if (offline) return null;
+  try {
+    const q = new URLSearchParams({latitude: lat.toFixed(2), longitude: lng.toFixed(2), daily: 'temperature_2m_mean,snowfall_sum',
+      temperature_unit: 'fahrenheit', precipitation_unit: 'inch', timezone: 'auto', past_days: '92', forecast_days: '1'});
+    const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?${q}`)).json();
+    if (!j.daily?.time) throw 0;
+    const today = j.daily.time.at(-1);   // forecast_days=1 → last day is today (partial); use full days only
+    const d = {at: Date.now(), t: j.daily.time.slice(0, -1), m: j.daily.temperature_2m_mean.slice(0, -1), sn: j.daily.snowfall_sum.slice(0, -1), today};
+    for (const k of Object.keys(iceWx)) if (Date.now() - iceWx[k].at > 3 * 864e5) delete iceWx[k];
+    iceWx[key] = d; store.set('iceWx', iceWx);
+    return d;
+  } catch { return c || null; }
+}
+function iceEstimate(d, big) {
+  if (!d) return null;
+  const need = big ? 160 : 60;   // cold (°F-days) open water needs before it skins over; big, deep lakes take longer
+  let cold = 0, ice = 0, frozeOn = null, thaw = 0;
+  d.m.forEach((t, k) => {
+    if (t == null) return;
+    cold = Math.max(0, cold + 32 - t);
+    if (!frozeOn && cold >= need) { frozeOn = d.t[k]; ice = 0; }
+    if (frozeOn) {
+      ice = Math.max(0, ice + 32 - t);
+      if (ice === 0 && cold < need / 3) frozeOn = null;   // a long thaw opened it back up
+    }
+  });
+  const last7 = d.m.slice(-7), warm = last7.filter(t => t > 34).length;
+  const snow14 = d.sn.slice(-14).reduce((a, b) => a + (b || 0), 0);
+  const lo = (snow14 > 6 ? 0.4 : 0.5) * Math.sqrt(ice), hi = (snow14 > 6 ? 0.6 : 0.75) * Math.sqrt(ice);
+  return {frozen: !!frozeOn, frozeOn, lo, hi, warm, snow14, cold: Math.round(cold), mean7: last7.length ? last7.reduce((a, b) => a + b, 0) / last7.length : null};
+}
+const bigLake = l => (l?.ac || 0) > 1000 || (l?.xd || 0) > 40;
+function iceEstHtml(e, name) {
+  if (!e) return '';
+  const r = v => Math.max(0, Math.round(v));
+  let head, cls;
+  if (!e.frozen) { head = `Probably not frozen over yet${name ? '' : ' on most lakes'}`; cls = 'slow'; }
+  else if (e.hi < 2) { head = 'Skim ice at most: stay off'; cls = 'slow'; }
+  else { head = `Estimated ${r(e.lo)}–${r(e.hi)} in of ice`; cls = e.lo >= 4 && !e.warm ? 'good' : 'slow'; }
+  const sub = !e.frozen ? 'Not enough cold weather yet for lakes like this to lock up.'
+    : e.lo < 4 ? 'Under 4 in of solid ice isn’t safe to walk on.' : e.lo < 8 ? 'Walking ice if it checks out. Not for ATVs or sleds.' : 'Thick enough for walking if it checks out. Machines need more.';
+  return `<div class="scard wxout ${cls}"><b>🧊 ${head}${e.frozen && e.frozeOn ? ` <small>(froze about ${new Date(e.frozeOn + 'T12:00').toLocaleDateString([], {month: 'short', day: 'numeric'})})</small>` : ''}</b><span>${sub}</span>
+    ${e.warm ? `<span>⚠️ ${e.warm} warm day${e.warm > 1 ? 's' : ''} this week: ice gets weaker, soft and slushy even when it stays thick.</span>` : ''}
+    ${e.snow14 > 6 ? `<span>❄️ ${e.snow14.toFixed(0)} in of snow in 2 weeks: snow insulates and slows ice growth, and hides bad spots.</span>` : ''}
+    <small>An estimate from air temperature only, not a measurement. Springs, inlets, current and pressure cracks make thin spots. Drill and check it yourself.</small></div>`;
+}
+const reportLinks = name => `<div class="btnrow"><a class="linkbtn" href="https://www.facebook.com/search/posts/?q=${encodeURIComponent(name + ' ice')}" target="_blank" rel="noopener">Shop &amp; angler posts (Facebook) ↗</a>
+  <a class="linkbtn" href="https://www.google.com/search?tbs=qdr:m&q=${encodeURIComponent('"' + name + '" ice fishing report')}" target="_blank" rel="noopener">Reports this month (web) ↗</a></div>`;
+async function iceForWater(w) {
+  const el = $('iceEst'); if (!el) return;
+  const e = iceEstimate(await iceTemps(w.lat, w.lng), bigLake(w.lake));
+  if ($('iceEst') === el) el.innerHTML = e ? iceEstHtml(e, w.n) : '<p class="note">Ice estimate needs service once.</p>';
+}
+const iceSeason = () => { const m = new Date().getMonth(); return m >= 10 || m <= 3; };   // Nov–Apr
+const isStream = n => /river|creek|kill|brook|stream/i.test(n || '');
+
+let news = null;
+async function loadNews() {
+  if (news) return news;
+  try { news = await (await fetch('data/news.json?d=' + new Date().toISOString().slice(0, 10))).json(); } catch { news = null; }
+  return news;
+}
+async function nearGauges(c) {
+  let list = [...gauges.values()].map(g => ({g, d: distM(c, g)})).filter(x => x.d < 32000);
+  if (list.length < 2 && !offline) {
+    try {
+      const box = [c.lng - 0.35, c.lat - 0.25, c.lng + 0.35, c.lat + 0.25].map(v => +v.toFixed(3));
+      const j = await (await fetch(`${USGS_IV}?format=json&bBox=${box.join(',')}&parameterCd=00060,00065,00010&siteStatus=active`)).json();
+      for (const ts of j.value?.timeSeries || []) {
+        const si = ts.sourceInfo, site = si.siteCode[0].value, v = ts.values?.[0]?.value?.at(-1);
+        if (!v || +v.value <= -999999) continue;
+        const g = gauges.get(site) || {site, name: si.siteName, lat: si.geoLocation.geogLocation.latitude, lng: si.geoLocation.geogLocation.longitude};
+        const code = ts.variable.variableCode[0].value, val = +v.value;
+        if (code === '00060') g.flow = val; else if (code === '00065') g.height = val; else if (code === '00010') g.temp = val;
+        g.time = v.dateTime; gauges.set(site, g);
+      }
+      list = [...gauges.values()].map(g => ({g, d: distM(c, g)})).filter(x => x.d < 32000);
+    } catch {}
+  }
+  return list.sort((a, b) => a.d - b.d).slice(0, 5);
+}
+async function renderReports() {
+  if (panels.reports.hidden) return;
+  const c = me || map.getCenter(), where = me ? 'you' : 'the map center', body = $('repBody');
+  const parts = {ice: '', water: '<p class="note">Checking gauges…</p>', stock: '<p class="note">Loading…</p>', news: '<p class="note">Loading…</p>'};
+  const draw = () => {
+    if (panels.reports.hidden) return;
+    const pi = wx ? pressureInfo() : null, ol = pi ? outlook(pi) : null;
+    body.innerHTML = `<p class="note">For ${where}. Tap a lake on the map for its own ice estimate and report links.</p>` +
+      (iceSeason() ? `<h3>Ice (estimate)</h3>${parts.ice || '<p class="note">Working it out…</p>'}` : '') +
+      (ol ? `<h3>Pressure</h3><div class="scard wxout ${ol[0]}" id="repWx"><b>${pi.now.toFixed(2)} inHg, ${pi.trend}</b><span>${esc(ol[1])}</span></div>` : '') +
+      `<h3>Rivers &amp; streams</h3>${parts.water}<h3>Recently stocked nearby</h3>${parts.stock}<h3>DEC fishing news</h3>${parts.news}`;
+    $('repWx') && ($('repWx').onclick = () => { openPanel('wx'); renderWx(); fetchWx(); });
+    body.querySelectorAll('[data-g]').forEach(el => el.onclick = () => showGauge(el.dataset.g));
+    body.querySelectorAll('[data-w]').forEach(el => el.onclick = () => { const w = showById(el.dataset.w); if (w) { map.flyTo({center: [w.lng, w.lat], zoom: Math.max(map.getZoom(), 13)}); showWater(w.id); } });
+  };
+  draw();
+  if (iceSeason()) iceTemps(c.lat, c.lng).then(d => {
+    if (!d) { parts.ice = '<p class="note">Needs service once to work out.</p>'; return draw(); }
+    const sm = iceEstimate(d, false), bg = iceEstimate(d, true);
+    parts.ice = `<p class="note">Small &amp; shallow lakes and ponds</p>${iceEstHtml(sm)}<p class="note">Big, deep lakes (Saratoga, Sacandaga, Lake George)</p>${iceEstHtml(bg)}`;
+    draw();
+  });
+  nearGauges(c).then(list => {
+    parts.water = list.length ? `<ul class="seasonlist">${list.map(({g, d}) => `<li data-g="${esc(g.site)}"><span class="sinfo"><b>${esc(title(g.name))}</b><small>${esc(gaugeLabel(g) || 'no reading')}</small></span><span class="sbadge">${Math.round(d / 1609.34)} mi</span></li>`).join('')}</ul>`
+      : `<p class="note">${offline ? 'Needs service.' : 'No stream gauges within 20 miles.'}</p>`;
+    draw();
+  });
+  const stockPart = () => {
+    if (!waters) return;
+    const y = new Date().getFullYear(), rows = [];
+    for (const w of waters) {
+      if (!w.stock) continue;
+      const d = distM(c, w) / 1609.34; if (d > 25) continue;
+      const h = w.stock.h.filter(r => r[0] >= y - 1); if (!h.length && !w.stock.p?.length) continue;
+      rows.push({w, d, yr: h[0]?.[0] || 0, h, p: w.stock.p});
+    }
+    rows.sort((a, b) => b.yr - a.yr || a.d - b.d);
+    parts.stock = rows.length ? `<ul class="seasonlist">${rows.slice(0, 8).map(({w, d, h, p}) => {
+      const latest = h.filter(r => r[0] === h[0]?.[0]);
+      const by = new Map();   // one line per kind of fish: total, and which months
+      for (const r of latest) { const k = r[1].toLowerCase() + (+r[3] && +r[3] < 1 ? ' fry' : ''), o = by.get(k) || {n: 0, mo: new Set()}; o.n += r[2]; if (r[4]) o.mo.add(r[4]); by.set(k, o); }
+      const big = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + ' million' : n.toLocaleString();
+      const txt = latest.length ? `${latest[0][0]}: ` + [...by].map(([k, o]) => `${big(o.n)} ${k}${o.mo.size ? ' (' + [...o.mo].join(', ') + ')' : ''}`).join('; ') : `Planned: ${p.map(r => r[1].toLowerCase()).join(', ')}`;
+      return `<li data-w="${w.id}"><span class="sinfo"><b>${esc(w.n)}</b><small>${esc(txt)}</small></span><span class="sbadge">${d < 10 ? d.toFixed(1) : Math.round(d)} mi</span></li>`;
+    }).join('')}</ul><p class="note">DEC stocking records. This year’s numbers show up once DEC posts them.</p>` : '<p class="note">Nothing stocked within 25 miles in the last two years.</p>';
+    draw();
+  };
+  if (waters) stockPart(); else loadWaters()?.then(stockPart);
+  loadNews().then(n => {
+    if (!n?.news?.length) { parts.news = `<p class="note">${offline ? 'Needs service.' : 'Couldn’t load DEC news.'}</p>`; return draw(); }
+    const fmt = d => new Date(d + 'T12:00').toLocaleDateString([], {month: 'short', day: 'numeric', year: d.slice(0, 4) == new Date().getFullYear() ? undefined : 'numeric'});
+    parts.news = n.news.slice(0, 10).map(x => `<details class="news"><summary><b>${esc(x.title)}</b><small>${fmt(x.iso)}${x.local ? ' · <span class="tag fish">Our region</span>' : ''}</small></summary>
+      <p class="note">${esc(x.summary || '')}</p><a class="linkbtn" href="${esc(x.url)}" target="_blank" rel="noopener">Read on DEC ↗</a></details>`).join('') +
+      `<p class="note">From DEC press releases about fishing, checked daily (last ${new Date(n.updated).toLocaleDateString([], {month: 'short', day: 'numeric'})}). DEC doesn’t post a weekly fishing report for Saratoga or Washington County.</p>`;
+    draw();
+  });
+}
+$('repBtn').onclick = () => { openPanel('reports'); renderReports(); };
+$('repRefresh').onclick = () => { news = null; for (const k in iceWx) iceWx[k].at = 0; renderReports(); };
+
 let finderMore = false;
 $('finderSp').onclick = e => { if (e.target.closest('[data-more]')) { finderMore = !finderMore; return renderFinder(); }
   const b = e.target.closest('button[data-sp]'); if (!b) return; const x = b.dataset.sp;
