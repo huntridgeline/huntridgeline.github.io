@@ -234,3 +234,18 @@ body.fish .hunt-only,body:not(.fish) .fish-only{display:none!important}
 .sw.fpts{background:#1565c0;border-radius:50%}
 .sw.gau{background:#0277bd;border-radius:50%}
 .seasonlist a,.note a{color:#7fd3ff}
+
+.sw.wat{background:#00838f;border-radius:50%}
+.spfilter{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.spfilter button{border:1px solid var(--line);background:#1d2e24;color:var(--ink);border-radius:999px;padding:6px 10px;font-size:13px;font-weight:700}
+.spfilter button[aria-pressed=true]{background:#29b6f6;color:#02223a;border-color:#29b6f6}
+.spchips{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+.spchips span{background:#183a4a;color:#bfe9ff;border-radius:999px;padding:3px 9px;font-size:12px;font-weight:700}
+.topw{color:#ffd54f;font-weight:700;margin:2px 0 6px}
+table.stock{width:100%;border-collapse:collapse;font-size:13px;margin:4px 0 8px}
+table.stock td{border-bottom:1px solid var(--line);padding:5px 4px;vertical-align:top}
+table.stock td:first-child{font-weight:800;width:3.2em}
+#finderList li{cursor:pointer}
+#finderMiles{background:#1d2e24;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:4px 6px;margin:0 6px}
+details summary{cursor:pointer;color:var(--mute);font-weight:700;margin:6px 0}
+.spfilter button.more{background:transparent;color:#7fd3ff;border-style:dashed}

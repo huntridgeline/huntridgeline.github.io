@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ridgeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=37">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=37">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=38">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=38">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ridgeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=37">
+<link rel="stylesheet" href="style.css?v=38">
 </head>
 <body>
 <div id="map"></div>
@@ -60,6 +60,7 @@
 <div id="addHint" class="hint" hidden>Tap the map to drop a pin · <button id="cancelAdd">Cancel</button></div>
 <div id="chips" class="chips">
 <button id="wmuBtn" class="windbtn hunt-only" title="Wildlife Management Unit" hidden><svg viewBox="0 0 24 24" class="sunic"><path d="M12 22s7-7.2 7-12a7 7 0 1 0-14 0c0 4.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg><span id="wmuTxt">WMU</span></button>
+<button id="finderBtn" class="windbtn seasonbtn fish-only" title="Find lakes and fishing spots"><svg viewBox="0 0 24 24" class="sunic"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 6 6"/></svg><span>Find spots</span></button>
 <button id="fishBtn" class="windbtn seasonbtn fish-only" title="Fishing seasons"><svg viewBox="0 0 24 24" class="sunic"><path d="M3 12c3-4 8-5 12-2l4-3v10l-4-3c-4 3-9 2-12-2Z"/></svg><span id="fishTxt">Fishing</span></button>
 <button id="seasonBtn" class="windbtn seasonbtn hunt-only" title="Hunting seasons"><svg viewBox="0 0 24 24" class="sunic"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span id="seasonTxt">Seasons</span></button>
 <button id="sunBtn" class="windbtn sunbtn" title="Sunrise and sunset"><svg viewBox="0 0 24 24" class="sunic"><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 4v3M4.9 9.9l2.1 2.1M19.1 9.9 17 12M2 14h2M20 14h2"/></svg><span id="sunTxt">Sun…</span></button>
@@ -82,6 +83,7 @@
   <label class="row"><input type="checkbox" id="ovPublic" checked><span class="sw pub"></span>Public land (PAD‑US)</label>
   <label class="row"><input type="checkbox" id="ovDec" checked><span class="sw dec"></span>NY DEC state land (State Forests, WMAs)</label>
   <div class="fish-only">
+  <label class="row"><input type="checkbox" id="ovWaters"><span class="sw wat"></span>Lakes &amp; stocked waters (tap for fish &amp; stocking)</label>
   <label class="row"><input type="checkbox" id="ovTrout"><span class="sw trout"></span>Trout streams (tap for rules &amp; stocking)</label>
   <div class="slopekey"><span style="background:#00c853">Wild premier</span><span style="background:#00bfa5">Wild</span><span style="background:#1e88e5;color:#fff">Stocked</span><span style="background:#7c4dff;color:#fff">Stocked ext.</span></div>
   <label class="row"><input type="checkbox" id="ovFacc"><span class="sw facc"></span>Public fishing rights (banks you can fish)</label>
@@ -160,6 +162,18 @@
 </aside>
 
 <!-- Seasons -->
+<aside id="panelFinder" class="panel" hidden>
+  <div class="phead"><h2>Find fishing spots</h2><button class="x" data-close>&times;</button></div>
+  <h3>What do you want to catch?</h3>
+  <div id="finderSp" class="spfilter"></div>
+  <label class="row"><input type="checkbox" id="ff_top">DEC top waters for that fish</label>
+  <label class="row"><input type="checkbox" id="ff_stocked">Stocked in the last 3 years</label>
+  <label class="row"><input type="checkbox" id="ff_ice">Ice fishing allowed</label>
+  <label class="row"><input type="checkbox" id="ff_map">Has a depth map</label>
+  <label class="row">Within <select id="finderMiles"><option>10</option><option>25</option><option>50</option><option>100</option><option>300</option></select> miles</label>
+  <div id="finderList"></div>
+</aside>
+
 <aside id="panelFish" class="panel" hidden>
   <div class="phead"><h2>NY fishing seasons</h2><button class="x" data-close>&times;</button></div>
   <div id="fishNow"></div>
@@ -231,6 +245,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=37"></script>
+<script src="app.js?v=38"></script>
 </body>
 </html>
