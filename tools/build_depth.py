@@ -27,7 +27,7 @@ REGION_BOX = {'3': (-75.2, 41.1, -73.4, 42.6), '4': (-75.5, 41.9, -73.25, 43.0),
               '9': (-79.8, 41.95, -77.7, 43.4), '1': (-74.1, 40.5, -71.8, 41.3), '2': (-74.3, 40.45, -73.6, 40.95)}
 # checked by eye and still wrong after fitting (matched the legend box, or the outline doesn't fit the drawing)
 BAD_FIT = {'weller-pond-region-5', 'upper-st-regis-lake-region-5', 'oneida-lake-east-region-7', 'oneida-lake-west-region-7',
-           'lake-bonaparte-region-6', 'prospect-park-lake-region-2', 'fourth-lake-region-3', 'effley-falls-pond-region-6', 'canada-lake-region-5', 'echo-lake-region-3', 'great-sacandaga-lake-region-5', 'green-lake-region-4', 'honk-lake-region-3', 'keuka-lake-region-8', 'lamoka-lake-region-8', 'putnam-pond-region-5', 'wilber-lake-region-4'}
+           'lake-bonaparte-region-6', 'prospect-park-lake-region-2', 'fourth-lake-region-3', 'effley-falls-pond-region-6'}
 REGION_BOX = {k: (w - 0.2, s - 0.2, e + 0.2, n + 0.2) for k, (w, s, e, n) in REGION_BOX.items()}   # loose: county lines don't follow boxes
 
 html_unescape = html.unescape
@@ -145,7 +145,7 @@ def raster(rings, A, shape):
 
 def iou(a, b): return (a & b).sum() / max(1, (a | b).sum())
 
-def fit(rings, comp, dist):
+def fit(rings, comp, dist, search=False):
     """Best affine (scale, aspect, small rotation and shear, shift) putting the real outline on the drawn lake."""
     shape = comp.shape
     xs = np.array([p[0] for r in rings for p in r]); ys = np.array([p[1] for r in rings for p in r])
@@ -156,7 +156,16 @@ def fit(rings, comp, dist):
         sc, asp, rot, sh, tu, tv = p
         M = np.array([[math.cos(rot), -math.sin(rot)], [math.sin(rot), math.cos(rot)]]) @ np.array([[sc * asp, sh * sc], [0, -sc / asp]])
         return [M[0, 0], M[0, 1], tu - M[0, 0] * cx - M[0, 1] * cy, M[1, 0], M[1, 1], tv - M[1, 0] * cx - M[1, 1] * cy]
-    p = [math.sqrt(sx * sy), math.sqrt(sx / sy), 0.0, 0.0, uu.mean(), vv.mean()]
+    p0 = [math.sqrt(sx * sy), math.sqrt(sx / sy), 0.0, 0.0, uu.mean(), vv.mean()]
+    starts = [p0] if not search else [[p0[0] * k, p0[1], r, 0.0, p0[4] + du, p0[5] + dv] for k in (0.8, 1.0, 1.25) for r in (-0.3, -0.15, 0.0, 0.15, 0.3)
+                                       for du, dv in ((0, 0), (40, 0), (-40, 0), (0, 40), (0, -40))]
+    sc_ = [(iou(raster(rings, A_of(q), shape), comp), q) for q in starts]
+    sc_.sort(key=lambda x: -x[0]); top = [q for _, q in sc_[:6]]
+    runs = [climb(rings, comp, A_of, q, shape) for q in top]
+    best, p = max(runs, key=lambda x: x[0])
+    return fit_finish(rings, dist, A_of, p, shape, comp)
+
+def climb(rings, comp, A_of, p, shape):
     best = iou(raster(rings, A_of(p), shape), comp); steps = [p[0] * 0.04, 0.04, 0.03, 0.03, 8, 8]
     for _ in range(60):
         improved = False
@@ -167,6 +176,9 @@ def fit(rings, comp, dist):
         if not improved:
             steps = [x / 2 for x in steps]
             if steps[4] < 0.25: break
+    return best, p
+
+def fit_finish(rings, dist, A_of, p, shape, comp):
     # then pull the outline onto the drawn shoreline itself
     pts = np.array([q for r in rings for q in r[::max(1, len(r) // 600)]])
     def cost(p):
@@ -226,6 +238,7 @@ def tps_apply(W, src, pts):
     return out
 
 def warp(pdf, rings, work):
+    opt = OPTS.get(os.path.basename(work), {})
     subprocess.run(['pdftoppm', '-r', '100', '-gray', '-png', '-singlefile', pdf, work + '_g'], check=True)
     subprocess.run(['pdftoppm', '-r', '200', '-gray', '-png', '-singlefile', pdf, work + '_h'], check=True)
     gray = np.array(Image.open(work + '_g.png').convert('L'), np.int16)
@@ -238,7 +251,7 @@ def warp(pdf, rings, work):
     rm = raster(rings, [1 / 50, 0, -xs.min() / 50, 0, -1 / 50, ys.max() / 50], (int((ys.max() - ys.min()) / 50) + 2, int((xs.max() - xs.min()) / 50) + 2))
     rv, ru = np.nonzero(rm); real_el, real_ang = moments(ru.astype(float), rv.astype(float))
     cands = []
-    for r_ in (4, 7, 11, 16, 24):
+    for r_ in opt.get('gaps', (4, 7, 11, 16, 24)):
         lab, n, dark = lake_mask(gray, r_)
         sizes = nd.sum(np.ones_like(lab), lab, range(1, n + 1))
         for c in np.argsort(sizes)[::-1][:8] + 1:
@@ -260,7 +273,7 @@ def warp(pdf, rings, work):
     ppm = scale_bar(pdf, gray < 140)
     res = []
     for score, r_, c, comp in cands[:6]:
-        A, sc, rms = fit(rings, comp, dist)
+        A, sc, rms = fit(rings, comp, dist, opt.get('search', False))
         asp, rot = fit.last[1], fit.last[2]
         if not (0.7 < asp < 1.45 and abs(rot) < 0.35): sc *= 0.5   # drawn maps are north-up and roughly to scale
         res.append([sc, comp, A, rms, bool(ppm and 0.6 < fit.last[0] / ppm < 1.6)])
@@ -279,20 +292,52 @@ def warp(pdf, rings, work):
         s = np.arange(0, seg[-1], max(15, seg[-1] / 400)); x = np.interp(s, seg, r[:, 0]); y = np.interp(s, seg, r[:, 1])
         dd, ii = tree.query(np.c_[A[0] * x + A[1] * y + A[2], A[3] * x + A[4] * y + A[5]]); ok = dd < 20
         src += list(np.c_[x, y][ok]); dst += list(np.c_[eu[ii], ev[ii]][ok].astype(float))
+    if opt.get('arc'):
+        # re-solve the placement from shoreline paired all the way around, a few rounds, keep it if the overlap improves
+        A2 = list(A)
+        for _ in range(8):
+            Rs, D = arc_pairs(comp, rings, A2)
+            X = np.c_[Rs, np.ones(len(Rs))]; cu = np.linalg.lstsq(X, D[:, 0], rcond=None)[0]; cv = np.linalg.lstsq(X, D[:, 1], rcond=None)[0]
+            A2 = [cu[0], cu[1], cu[2], cv[0], cv[1], cv[2]]
+        s2 = iou(raster(rings, A2, gray.shape), comp)
+        if s2 > sc:
+            A, sc = A2, s2
+            if os.environ.get('DEPTH_DEBUG'):
+                dbg = np.stack([gray.clip(0, 255).astype(np.uint8)] * 3, -1); dbg[comp & (gray > 140)] = [200, 230, 255]
+                R = raster(rings, A, gray.shape); dbg[R ^ nd.binary_erosion(R, iterations=2)] = [255, 0, 0]; Image.fromarray(dbg).save(work + '_fit.png')
+        src, dst = arc_pairs(comp, rings, A)
     if len(src) < 12: return None, 'shoreline did not match'
     src, dst = np.array(src), np.array(dst)
     if len(src) > 350: k = np.linspace(0, len(src) - 1, 350).astype(int); src, dst = src[k], dst[k]
     band = comp & ~nd.binary_erosion(comp, iterations=5)   # the drawn shoreline itself: the real one is on the map
     bandh = np.kron(band, np.ones((2, 2), bool))[:hi.shape[0], :hi.shape[1]]
+    if opt.get('shore'):   # also drop every stroke joined to the drawn shoreline (inlets, outlets); not where depth lines touch the shore
+        dh = hi < 140; L, _ = nd.label(dh, structure=np.ones((3, 3)))
+        b3 = comp & ~nd.binary_erosion(comp, iterations=3); b3 = np.kron(b3, np.ones((2, 2), bool))[:hi.shape[0], :hi.shape[1]]
+        hit = np.unique(L[:b3.shape[0], :b3.shape[1]][b3 & dh[:b3.shape[0], :b3.shape[1]]]); hit = hit[hit > 0]
+        hi[np.isin(L, hit)] = 255
     hi[:bandh.shape[0], :bandh.shape[1]][bandh] = 255
-    return render(hi, rings, src, dst, sc, rms)
+    return render(hi, rings, src, dst, sc, rms, thin_lines=opt.get('thin', False), px=opt.get('px', 2048))
 
-def render(hi, rings, src, dst, sc, rms, keep=None):
+def thin(m):
+    """Zhang-Suen thinning: shrink strokes to 1-pixel centre lines."""
+    m = np.pad(m.astype(np.uint8), 1)
+    while True:
+        changed = False
+        for step in (0, 1):
+            P = [np.roll(np.roll(m, -dy, 0), -dx, 1) for dy, dx in ((-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1))]
+            B = sum(P); A = sum(((P[i] == 0) & (P[(i + 1) % 8] == 1)).astype(np.uint8) for i in range(8))
+            c = (P[0] * P[2] * P[4] == 0) & (P[2] * P[4] * P[6] == 0) if step == 0 else (P[0] * P[2] * P[6] == 0) & (P[0] * P[4] * P[6] == 0)
+            d = (m == 1) & (B >= 2) & (B <= 6) & (A == 1) & c
+            if d.any(): m[d] = 0; changed = True
+        if not changed: return m[1:-1, 1:-1].astype(bool)
+
+def render(hi, rings, src, dst, sc, rms, keep=None, thin_lines=False, px=2048):
     """Rubber-sheet the page so the drawn shoreline (dst, 100 dpi px) lands on the real one (src, meters); keep the ink inside the lake."""
     cen = src.mean(0); scl = src.std(); W = tps_fit((src - cen) / scl, dst, 0.02)
     xs = np.array([p[0] for r in rings for p in r]); ys = np.array([p[1] for r in rings for p in r])
     x0, x1, y0, y1 = xs.min() - 30, xs.max() + 30, ys.min() - 30, ys.max() + 30
-    mpp = max(2.0, max(x1 - x0, y1 - y0) / 2048)
+    mpp = max(2.0, max(x1 - x0, y1 - y0) / px)
     Wd, Hd = int((x1 - x0) / mpp), int((y1 - y0) / mpp)
     st = 8; gx = x0 + np.arange(0, Wd + st, st) * mpp; gy = y1 - np.arange(0, Hd + st, st) * mpp
     GX, GY = np.meshgrid(gx, gy)
@@ -305,6 +350,12 @@ def render(hi, rings, src, dst, sc, rms, keep=None):
     for r in rings: dr.polygon([((x - x0) / mpp, (y1 - y) / mpp) for x, y in r], fill=255)
     inside = nd.binary_erosion(np.array(m) > 0, iterations=2)
     ink = np.clip((170 - samp) / 80, 0, 1) * inside; ink[ink < 0.15] = 0
+    if thin_lines:   # a small drawing stretched over a big lake: draw the long lines at an even width; leave labels as they are
+        m = ink > 0.3; lab, n = nd.label(m, structure=np.ones((3, 3)))
+        sl = nd.find_objects(lab); big = np.zeros(n + 1, bool)
+        for i, o in enumerate(sl): big[i + 1] = max(o[0].stop - o[0].start, o[1].stop - o[1].start) > 80
+        bm = big[lab]; line = nd.binary_dilation(thin(bm), iterations=1)
+        ink = np.where(bm, 0, ink); ink[line] = 1.0
     halo = np.clip(nd.maximum_filter(ink, 3) - ink, 0, 1)
     a = np.maximum(ink, halo * 0.55)
     rgba = np.zeros((Hd, Wd, 4), np.uint8)
@@ -312,6 +363,64 @@ def render(hi, rings, src, dst, sc, rms, keep=None):
     tl, br = unmerc(x0, y1), unmerc(x1, y0)
     return {'img': Image.fromarray(rgba), 'iou': float(sc), 'rms': float(rms), 'b': [round(tl[0], 6), round(br[1], 6), round(br[0], 6), round(tl[1], 6)]}, None
 
+
+# Per-lake fitting help for maps the default fit gets wrong:
+#   gaps: only these gap-closing sizes when finding the drawn lake (Keuka: a big size joins the two arms and floods the land between)
+#   search: try many starting sizes and turns for the fit (the default start can settle on the wrong part of the lake)
+#   arc: pull the whole drawn shoreline around onto the whole real shoreline, not each point to its nearest drawn point
+#        (for drawings whose shape differs a lot from the real lake)
+#   shore: erase every stroke joined to the drawn shoreline (stray inlet lines left inside the stretched lake)
+#   thin: redraw long lines at an even width (a tiny drawing stretched over a huge lake comes out thick)
+#   px: longest side of the output image (default 2048)
+#   nhd: the lake's name on the national water map when it differs from DEC's
+#   clip: keep only this box [w, s, e, n] of the real outline (Canada Lake: NHD runs it miles up Sprite Creek)
+OPTS = {
+    'keuka-lake-region-8': dict(gaps=(4, 7)),
+    'wilber-lake-region-4': dict(search=True, arc=True),
+    'lamoka-lake-region-8': dict(search=True, arc=True, shore=True),
+    'green-lake-region-4': dict(search=True, arc=True, nhd='Greens Lake'),
+    'echo-lake-region-3': dict(search=True, arc=True, shore=True),
+    'honk-lake-region-3': dict(search=True, arc=True, shore=True),
+    'putnam-pond-region-5': dict(search=True, arc=True, shore=True),
+    'canada-lake-region-5': dict(search=True, arc=True, clip=(-74.5415, 43.10, -74.40, 43.20)),
+    'great-sacandaga-lake-region-5': dict(search=True, arc=True, thin=True, px=4096),
+}
+
+def trace(mask):
+    """Outer boundary of the biggest shape in a mask, in order (Moore neighbour tracing), as (u, v) pixels."""
+    m = nd.binary_fill_holes(mask); lab, n = nd.label(m)
+    if n > 1: m = lab == (np.argmax(nd.sum(m, lab, range(1, n + 1))) + 1)
+    m = np.pad(m, 1); vs, us = np.nonzero(m); i = np.lexsort((us, vs))[0]; start = (vs[i], us[i])
+    nb = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]
+    out = [start]; cur = start; d = 2
+    for _ in range(m.sum() * 4):
+        for k in range(8):
+            dd = (d + 6 + k) % 8   # start looking back-left of the way we came (first step: as if arriving heading east)
+            nv, nu = cur[0] + nb[dd][0], cur[1] + nb[dd][1]
+            if m[nv, nu]: cur, d = (nv, nu), dd; break
+        else: break
+        if cur == start: break
+        out.append(cur)
+    a = np.array(out, float); return np.c_[a[:, 1] - 1, a[:, 0] - 1]
+
+def resample(c, n):
+    c = np.vstack([c, c[:1]]); seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))]
+    t = np.linspace(0, seg[-1], n, endpoint=False); return np.c_[np.interp(t, seg, c[:, 0]), np.interp(t, seg, c[:, 1])]
+
+def signed_area(c): return 0.5 * np.sum(c[:, 0] * np.roll(c[:, 1], -1) - np.roll(c[:, 0], -1) * c[:, 1])
+
+def arc_pairs(comp, rings, A, n=320):
+    """Real outer shoreline (meters) paired point by point, around the lake, with the drawn outer shoreline (page px)."""
+    D = resample(trace(comp), n)
+    ring = max(rings, key=lambda r: len(r)); R = np.array(ring, float)
+    Rp = np.c_[A[0] * R[:, 0] + A[1] * R[:, 1] + A[2], A[3] * R[:, 0] + A[4] * R[:, 1] + A[5]]
+    seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.vstack([Rp, Rp[:1]]), axis=0), axis=1))]
+    t = np.linspace(0, seg[-1], n, endpoint=False)
+    Rs = np.c_[np.interp(t, seg, np.r_[R[:, 0], R[0, 0]]), np.interp(t, seg, np.r_[R[:, 1], R[0, 1]])]
+    Rps = np.c_[np.interp(t, seg, np.r_[Rp[:, 0], Rp[0, 0]]), np.interp(t, seg, np.r_[Rp[:, 1], Rp[0, 1]])]
+    if np.sign(signed_area(D)) != np.sign(signed_area(Rps)): D = D[::-1]
+    best = min(range(n), key=lambda k: np.sum((np.roll(D, -k, 0) - Rps) ** 2))
+    return Rs, np.roll(D, -best, 0)
 
 # Lakes DEC splits over several pages: the lake runs off the page, so its outline never closes.
 # Fit those by the printed scale (feet on the scale bar, read by eye) and by sliding the real shoreline over the drawing.
@@ -419,10 +528,16 @@ def one(args):
         acres = re.search(r'(?:Size|Area):\s*([\d,\.]+)\s*Acre', txt); acres = float(acres.group(1).replace(',', '')) if acres else None
         county = (re.search(r'County:\s*([A-Za-z\. ]+?)\s{2,}|County:\s*([A-Za-z\. ]+)\n', txt) or [None, None, None])
         county = (county[1] or county[2] or '').strip() if county[0] else ''
-        f, ratio = find_lake(name, acres, REGION_BOX.get(region, (-79.8, 40.5, -71.8, 45.05)), county, cache)
+        opt = OPTS.get(slug, {})
+        f, ratio = find_lake(opt.get('nhd', name), acres, REGION_BOX.get(region, (-79.8, 40.5, -71.8, 45.05)), county, cache)
         if not f: f, ratio = find_by_place(name, acres, county, REGION_BOX.get(region, (-79.8, 40.5, -71.8, 45.05)), cache)
         if not f: return {'slug': slug, 'n': name, 'err': 'lake outline not found'}
         if slug in EXTEND: f = extend_lake(f, EXTEND[slug])
+        if opt.get('clip'):
+            from shapely.geometry import shape, mapping, box
+            g = shape(f['geometry']).intersection(box(*opt['clip'])).buffer(0)
+            if g.geom_type == 'MultiPolygon': g = max(g.geoms, key=lambda x: x.area)
+            f = dict(f, geometry=mapping(g))
         r, err = warp_partial(pdf, rings_of(f), os.path.join(cache, slug), PARTIAL[slug]) if slug in PARTIAL else warp(pdf, rings_of(f), os.path.join(cache, slug))
         if err: return {'slug': slug, 'n': name, 'err': err}
         ok = r['iou'] >= 0.55 and slug not in BAD_FIT
