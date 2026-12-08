@@ -22,3 +22,16 @@ for layer, name, off in ((1, 'lakes', '0.0003'), (0, 'streams', '0.002')):
         if len(fs) < 1000: break
     json.dump(out, open(os.path.join(cache, f'pwl_{name}.json'), 'w'))
 print('names saved')
+
+# access points: boat launches & angler parking (DEC water activities), parking lots on DEC lands
+def all_geo(base, layer, fields, where='1=1'):
+    out, start = [], 0
+    while True:
+        q = urllib.parse.urlencode({'where': where, 'outFields': fields, 'outSR': 4326, 'geometryPrecision': 5, 'resultOffset': start, 'resultRecordCount': 1000, 'f': 'geojson'})
+        fs = json.load(urllib.request.urlopen(f'{base}/{layer}/query?{q}', timeout=120))['features']
+        out += [f for f in fs if f.get('geometry')]; start += len(fs)
+        if len(fs) < 1000: return out
+W = 'https://gisservices.dec.ny.gov/arcgis/rest/services/dil/dil_water_activities/MapServer'
+json.dump(all_geo(W, 5, 'COUNTY,WATERBODY,TOWN,ACCESS_TYP,PARK,AGENCY,COMMENTS'), open(os.path.join(cache, 'launches.json'), 'w'))
+json.dump(all_geo('https://gisservices.dec.ny.gov/arcgis/rest/services/dil/dil_land_assets_parking/MapServer', 0, 'FACILITY,NAME,ASSET,NOTES', "PUBLICUSE='Y'"), open(os.path.join(cache, 'decparking.json'), 'w'))
+print('access points saved')

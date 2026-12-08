@@ -234,5 +234,93 @@ for (n, c), sp in top.items():
 json.dump({'built': __import__('datetime').date.today().isoformat(), 'src': 'NYS DEC places & places-to-fish pages', 'l': lakes}, open(os.path.join(outdir, 'lakes.json'), 'w'), separators=(',', ':'))
 print(f'lakes: {len(lakes)} waters, {sum(1 for l in lakes if l.get("top"))} marked as top waters, {sum(1 for l in lakes if l.get("map"))} with depth maps', file=sys.stderr)
 
+# ---------- ice fishing: waters open to ice fishing, and the public parking at each ----------
+def rows_of(h):
+    for tb in re.findall(r'<table.*?</table>', h, re.S):
+        head = html.unescape(re.sub(r'<[^>]+>', ' ', (re.search(r'<thead>(.*?)</thead>', tb, re.S) or re.search(r'<caption>(.*?)</caption>', tb, re.S) or [None, ''])[1]))
+        if not re.search(r'ice fishing', head, re.I): continue
+        cm = re.search(r'in ([\w. ]+?) County', head)
+        for row in re.findall(r'<tr>(.*?)</tr>', tb, re.S):
+            raw = re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)
+            cells = [re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', '', c))).strip() for c in raw]
+            if len(cells) >= 4 and cells[0]:
+                pdf = re.search(r'href="([^"]+)"', raw[4]) if len(raw) > 4 else None
+                yield {'n': cells[0], 'c': cm.group(1).strip() if cm else '', 't': cells[1], 'spt': cells[2], 'acc': cells[3], 'map': html.unescape(pdf.group(1)) if pdf else None}
+ice_rows = []
+for u in urls:
+    if 'places-to-fish/' in u and 'ice-fishing' in u:
+        h = page(u)
+        if h: ice_rows += list(rows_of(h))
+# local metres around a latitude
+def to_m(lat0):
+    k = math.cos(math.radians(lat0))
+    return lambda p: ((p[0]) * 111320 * k, p[1] * 110540)   # p = (lng, lat)
+def seg_dist(p, a, b):
+    ax, ay = a; bx, by = b; px, py = p
+    dx, dy = bx - ax, by - ay
+    t = 0 if dx == dy == 0 else max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+def inside(p, ring):
+    x, y, c = p[0], p[1], False
+    for i in range(len(ring)):
+        (x1, y1), (x2, y2) = ring[i], ring[i - 1]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1: c = not c
+    return c
+def rings_of(g):
+    return g['coordinates'] if g['type'] == 'Polygon' else [r for poly in g['coordinates'] for r in poly]
+pwl_lakes = [f for f in L('pwl_lakes.json') if f.get('geometry')]
+def lake_poly(name, lat, lng):
+    nn = norm(clean_pwl(name)); best = None
+    for f in pwl_lakes:
+        rs = rings_of(f['geometry']); r0 = rs[0]
+        if abs(r0[0][1] - lat) > 0.6 or abs(r0[0][0] - lng) > 0.8: continue
+        if inside((lng, lat), r0) or (norm(clean_pwl(f['properties']['WATERBODY'])) == nn and min(km((lat, lng), (q[1], q[0])) for q in r0[::5]) < 4):
+            return rs
+    return best
+def edge_m(rs, lat, lng):
+    m = to_m(lat); p = m((lng, lat))
+    d = min(seg_dist(p, m(r[i]), m(r[i - 1])) for r in rs for i in range(len(r)))
+    return 0 if any(inside((lng, lat), r) for r in rs[:1]) else d
+launch_pts = [(f['geometry']['coordinates'][1], f['geometry']['coordinates'][0], f['properties']) for f in L('launches.json') if f['geometry'].get('coordinates')]
+park_pts = [(f['geometry']['coordinates'][1], f['geometry']['coordinates'][0], f['properties']) for f in L('decparking.json') if f['geometry'].get('coordinates')]
+ice_waters = {}
+for r in ice_rows:
+    ice_waters[(norm(r['n']), r['c'].lower())] = r
+for lk in lakes:   # lakes whose DEC page says ice fishing is permitted
+    if lk.get('ice') == 'yes': ice_waters.setdefault((norm(lk['n']), (lk.get('c') or '').lower()), {'n': lk['n'], 'c': lk.get('c', ''), 't': lk.get('t', ''), 'acc': lk.get('acc', ''), 'map': lk.get('map')})
+ice_out, no_park = [], 0
+for (nn, c), r in ice_waters.items():
+    loc = locate(r['n'], r['c'], r['t'], 'lake')
+    if not loc: continue
+    rs = lake_poly(r['n'], loc['lat'], loc['lng'])
+    pts = []
+    for lat, lng, p in launch_pts:
+        if abs(lat - loc['lat']) > 0.3 or abs(lng - loc['lng']) > 0.4: continue
+        named = norm(p.get('WATERBODY') or '') == nn
+        d = edge_m(rs, lat, lng) if rs else (0 if named and km((lat, lng), (loc['lat'], loc['lng'])) < 6 else 1e9)
+        if d < 250 or (named and d < 1500):
+            pts.append({'lat': round(lat, 5), 'lng': round(lng, 5), 'k': 'launch', 'nm': (p.get('ACCESS_TYP') or 'Boat launch'), 'by': p.get('AGENCY') or '', 'sp': p.get('PARK') or '', 'note': (p.get('COMMENTS') or '')[:200]})
+    if rs:
+        for lat, lng, p in park_pts:
+            if abs(lat - loc['lat']) > 0.3 or abs(lng - loc['lng']) > 0.4: continue
+            other = re.search(r"([\w.' ]+?)\s+(pond|lake)\b", p.get('NAME') or '', re.I)   # a lot named for a different pond
+            if other and norm(other.group(0)) not in (nn, norm(r['n'])): continue
+            if edge_m(rs, lat, lng) < 150:
+                pts.append({'lat': round(lat, 5), 'lng': round(lng, 5), 'k': 'parking', 'nm': (p.get('NAME') or 'Parking').strip().title().replace("'S", "'s"), 'by': 'NYS DEC · ' + (p.get('FACILITY') or '').strip(), 'sp': '', 'note': (p.get('NOTES') or '').strip()[:200]})
+    if not pts: no_park += 1
+    ice_out.append({k: v for k, v in {'n': r['n'], 'c': r['c'], 't': r['t'], 'acc': r.get('acc'), 'spt': r.get('spt'), 'map': r.get('map'), 'lat': loc['lat'], 'lng': loc['lng'], 'pts': pts}.items() if v not in (None, '', [])})
+# one entry per lake (big lakes are listed under each county they touch)
+merged = []
+for w in ice_out:
+    same = next((m for m in merged if norm(m['n']) == norm(w['n']) and km((m['lat'], m['lng']), (w['lat'], w['lng'])) < 40), None)
+    if not same: merged.append(w); continue
+    if w.get('acc') and w['acc'] not in same.get('acc', ''): same['acc'] = (same.get('acc', '') + ' · ' if same.get('acc') else '') + w['acc']
+    seen = {(p['lat'], p['lng']) for p in same.get('pts', [])}
+    same.setdefault('pts', []).extend(p for p in w.get('pts', []) if (p['lat'], p['lng']) not in seen)
+    for k in ('map', 'spt'): same.setdefault(k, w.get(k)) if w.get(k) else None
+ice_out = merged
+json.dump({'built': __import__('datetime').date.today().isoformat(), 'src': 'NYS DEC ice fishing pages, boat launches, DEC parking', 'w': ice_out}, open(os.path.join(outdir, 'ice.json'), 'w'), separators=(',', ':'))
+print(f'ice: {len(ice_out)} waters open to ice fishing, {sum(len(w.get("pts", [])) for w in ice_out)} parking/launch spots, {no_park} with no mapped parking (DEC access note only)', file=sys.stderr)
+
 json.dump(sorted(missing_names), open(os.path.join(cache, 'missing_names.json'), 'w'))
 print(f'{len(missing_names)} names could not be matched exactly (see missing_names.json)', file=sys.stderr)

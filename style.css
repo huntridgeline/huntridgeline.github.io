@@ -249,3 +249,7 @@ table.stock td:first-child{font-weight:800;width:3.2em}
 #finderMiles{background:#1d2e24;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:4px 6px;margin:0 6px}
 details summary{cursor:pointer;color:var(--mute);font-weight:700;margin:6px 0}
 .spfilter button.more{background:transparent;color:#7fd3ff;border-style:dashed}
+.sw.icep{background:#4fc3f7;border-radius:50%;color:#fff;font-weight:900;font-size:11px;display:inline-grid;place-items:center}
+.tag.ice{background:#4fc3f7;color:#02223a}
+.scard.ice{border-color:#4fc3f7;background:#12303d;display:grid;gap:4px}
+.scard.ice .linkbtn{justify-self:start;margin-top:4px}

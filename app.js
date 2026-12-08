@@ -133,7 +133,8 @@ const map = new maplibregl.Map({
       fishStreams: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       fishPts: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       gauges: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
-      waters: {type:'geojson', data:{type:'FeatureCollection', features:[]}}
+      waters: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
+      iceAccess: {type:'geojson', data:{type:'FeatureCollection', features:[]}}
     },
     layers: [
       {id:'usgs', type:'raster', source:'usgs', layout:{visibility:'none'}},
@@ -187,6 +188,9 @@ const map = new maplibregl.Map({
         'symbol-sort-key':['case',['get','top'],0,['get','lake'],1,2],
         'text-field':['step',['zoom'],'',11,['get','n']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.4], 'text-anchor':'top', 'text-optional':true},
         paint:{'text-color':'#ffffff', 'text-halo-color':'#0b3d6b', 'text-halo-width':1.4}},
+      {id:'ice-pt', type:'symbol', source:'iceAccess', minzoom:8, layout:{visibility:'none', 'icon-image':'fi-ice', 'icon-allow-overlap':true,
+        'text-field':['step',['zoom'],'',12,['get','label']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.4], 'text-anchor':'top', 'text-optional':true},
+        paint:{'text-color':'#e1f5fe', 'text-halo-color':'#01579b', 'text-halo-width':1.5}},
       {id:'gauge-pt', type:'symbol', source:'gauges', layout:{visibility:'none', 'icon-image':'fi-gauge', 'icon-allow-overlap':true,
         'text-field':['step',['zoom'],'',9,['get','label']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.4], 'text-anchor':'top', 'text-optional':true},
         paint:{'text-color':'#e1f5fe', 'text-halo-color':'#01579b', 'text-halo-width':1.5}},
@@ -221,7 +225,7 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 /* ---------- layer toggles ---------- */
 const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
 let mode = store.get('mode', 'hunt') === 'fish' ? 'fish' : 'hunt';   // Hunt or Fish
-const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, facc:true, fpts:true, gauges:true, waters:true, scent:true, ex:1.5}, store.get('prefs', {}));
+const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, facc:true, fpts:true, gauges:true, waters:true, ice:true, scent:true, ex:1.5}, store.get('prefs', {}));
 function applyLayers() {
   const base = offline ? (prefs.base === 'topo' ? 'topo' : 'usgs') : prefs.base;  // with no service, use what offline areas saved
   vis('usgs', base === 'usgs' || (offline && base === 'topo'));  // saved imagery shows where no topo was saved
@@ -230,7 +234,7 @@ function applyLayers() {
   vis('padus', prefs.pub); vis('dec', prefs.dec); vis('wmu', prefs.wmu); vis('nyscov', prefs.cov); vis('hill', prefs.hill);
   const fish = mode === 'fish';
   ['fish-stream-case','fish-stream','fish-special','fish-stream-label'].forEach(l => vis(l, fish && prefs.trout));
-  vis('fish-access', fish && prefs.facc); vis('water-pt', fish && prefs.waters); vis('fish-pts', fish && prefs.fpts); vis('gauge-pt', fish && prefs.gauges);
+  vis('fish-access', fish && prefs.facc); vis('water-pt', fish && prefs.waters); vis('ice-pt', fish && prefs.ice); vis('fish-pts', fish && prefs.fpts); vis('gauge-pt', fish && prefs.gauges);
   vis('wmu', prefs.wmu && !fish);
   vis('slope', prefs.slope); vis('contour-line', prefs.con); vis('contour-label', prefs.con);
   vis('topo-con', base === 'topo' && !prefs.con); vis('topo-con-label', base === 'topo' && !prefs.con);
@@ -328,7 +332,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1920,13 +1924,15 @@ function pointHtml(p) {
 }
 function fishClick(e) {
   const pad = 12, box = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
-  const lyr = ['gauge-pt', 'fish-pts', 'water-pt', 'fish-stream'].filter(l => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none');
+  const lyr = ['ice-pt', 'gauge-pt', 'fish-pts', 'water-pt', 'fish-stream'].filter(l => map.getLayer(l) && map.getLayoutProperty(l, 'visibility') !== 'none');
   if (!lyr.length) return false;
   const hits = map.queryRenderedFeatures(box, {layers: lyr});
   const g = hits.find(h => h.layer.id === 'gauge-pt'), pt = hits.find(h => h.layer.id === 'fish-pts'), st = hits.find(h => h.layer.id === 'fish-stream');
   const ll = e.lngLat, foot = () => `<div class="btnrow"><button class="primary" id="pinHere">Drop pin here</button><button id="ownerHere">Who owns this land?</button></div>`;
   const wire = () => { $('pinHere').onclick = () => { $('info').hidden = true; editWaypoint(null, ll); }; $('ownerHere').onclick = () => identify(e); };
   if (g) { showGauge(g.properties.site); return true; }
+  const ip = hits.find(h => h.layer.id === 'ice-pt');
+  if (ip) { showIce(ip.properties.w, ip.properties.p); return true; }
   const wt = hits.find(h => h.layer.id === 'water-pt');
   if (wt) { showWater(wt.properties.id); return true; }
   if (pt) { setHi(null); showInfo(pointHtml(pt.properties) + foot()); wire(); return true; }
@@ -1955,17 +1961,18 @@ function addFishIcons() {
   icon('fi-park', '#546e7a', 'M9 18V6h4a3 3 0 0 1 0 6H9', false);
   icon('fi-lake', '#00838f', 'M3 12c3-4 8-5 12-2l4-3v10l-4-3c-4 3-9 2-12-2Z', true);
   icon('fi-stock', '#6a1b9a', 'M4 12c3-3.5 7-4 10-1.5l4-2.5v8l-4-2.5c-3 2.5-7 2-10-1.5Z', true);
+  icon('fi-ice', '#4fc3f7', 'M9 18V6h4a3 3 0 0 1 0 6H9', false);
   icon('fi-gauge', '#0277bd', 'M4 10c2-2 3-2 5 0s3 2 5 0 3-2 5 0M4 15c2-2 3-2 5 0s3 2 5 0 3-2 5 0', false);
 }
 
 
 /* ---------- lake finder & stocking history (data/lakes.json, data/stocking.json: built from DEC open data by tools/build_fish_data.py) ---------- */
-let waters = null, watersLoading = null;
+let waters = null, watersLoading = null, iceList = [];
 const wnorm = n => String(n || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\b(lake|pond|reservoir|the)\b/g, '').trim();
 function loadWaters() {
   if (waters || watersLoading) return watersLoading;
-  return watersLoading = Promise.all(['data/lakes.json', 'data/stocking.json'].map(u => fetch(u + '?v=' + APP_VERSION).then(r => r.json())))
-    .then(([lk, st]) => {
+  return watersLoading = Promise.all(['data/lakes.json', 'data/stocking.json', 'data/ice.json'].map(u => fetch(u + '?v=' + APP_VERSION).then(r => r.json())))
+    .then(([lk, st, ic]) => {
       const list = lk.l.map((l, i) => ({id: 'l' + i, lake: l, stock: null, n: l.n, lat: l.lat, lng: l.lng}));
       const byName = new Map();
       list.forEach(w => { const k = wnorm(w.n); byName.set(k, [...(byName.get(k) || []), w]); });
@@ -1974,6 +1981,12 @@ function loadWaters() {
         if (near) near.stock = s;
         else list.push({id: 's' + i, lake: null, stock: s, n: s.n, lat: s.lat, lng: s.lng});
       });
+      // ice fishing: attach to the lake it belongs to (or add the lake)
+      iceList = ic.w;
+      ic.w.forEach((e, i) => {
+        const near = (byName.get(wnorm(e.n)) || []).find(w => distM(w, e) < 15000) || list.find(w => !w.ice && wnorm(w.n) === wnorm(e.n) && distM(w, e) < 15000);
+        if (near) near.ice = e; else list.push({id: 'i' + i, lake: null, stock: null, ice: e, n: e.n, lat: e.lat, lng: e.lng});
+      });
       waters = list; watersLoading = null; drawWaters(); renderFinder();
     }).catch(() => { watersLoading = null; toast('Couldn’t load the lake list. Try again with service.'); });
 }
@@ -1981,6 +1994,8 @@ const showById = id => waters?.find(w => w.id === id);
 const lastStock = w => w.stock?.h?.[0]?.[0] || 0;
 function drawWaters() {
   if (!waters || !map.getSource('waters')) return;
+  map.getSource('iceAccess')?.setData({type: 'FeatureCollection', features: iceList.flatMap((e, wi) => (e.pts || []).map((p, pi) => ({type: 'Feature',
+    properties: {w: wi, p: pi, label: e.n}, geometry: {type: 'Point', coordinates: [p.lng, p.lat]}})))});
   map.getSource('waters').setData({type: 'FeatureCollection', features: waters.map(w => ({type: 'Feature',
     properties: {id: w.id, n: w.n, lake: !!w.lake, top: !!w.lake?.top}, geometry: {type: 'Point', coordinates: [w.lng, w.lat]}}))});
 }
@@ -2001,6 +2016,12 @@ function showWater(id) {
   const l = w.lake || {}, s = w.stock;
   setHi(null);
   const depth = [l.md ? `average ${l.md} ft` : '', l.xd ? `deepest ${l.xd} ft` : ''].filter(Boolean).join(', ');
+  if (w.ice && !w.lake && !s) {   // an ice-fishing water with no other details
+    showInfo(`<span class="tag fish">Ice fishing</span><h2>${esc(w.n)}</h2>` + kv([['Where', [w.ice.t, w.ice.c && w.ice.c + ' County'].filter(Boolean).join(', ')], ['From you', me ? distBearing(me, w) : '']]) +
+      (w.ice.spt ? `<div class="spchips">${w.ice.spt.split(/,\s*/).filter(Boolean).map(x => `<span>${esc(x.trim())}</span>`).join('')}</div>` : '') + iceSection(w.ice) +
+      `<div class="btnrow">${w.ice.map ? `<a class="linkbtn" href="${esc(w.ice.map)}" target="_blank" rel="noopener">Depth map ↗</a>` : ''}</div>`);
+    return;
+  }
   showInfo(`<span class="tag fish">${w.lake ? (/pond/i.test(w.n) ? 'Pond' : /river|creek|kill|brook/i.test(w.n) ? 'Stream' : 'Lake') : s?.k === 's' ? 'Stocked stream' : 'Stocked water'}</span><h2>${esc(w.n)}</h2>` +
     (l.top?.length ? `<p class="topw">⭐ DEC top water for ${esc(l.top.join(', ').toLowerCase())}</p>` : '') +
     kv([['Where', [l.t || s?.t, (l.c || s?.c) && (l.c || s?.c) + ' County'].filter(Boolean).join(', ')], ['Size', l.ac ? Math.round(l.ac).toLocaleString() + ' acres' : ''], ['Depth', depth],
@@ -2008,10 +2029,32 @@ function showWater(id) {
     (l.sp?.length ? `<div class="spchips">${l.sp.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : '') +
     (l.tip ? `<p class="note">${esc(l.tip)}</p>` : '') + (l.mgmt ? `<p class="note">${esc(l.mgmt)}</p>` : '') +
     (l.acc ? `<details><summary>Access</summary><p class="note">${esc(l.acc)}</p></details>` : '') +
-    stockSummary(s) +
-    `<div class="btnrow">${l.map ? `<a class="linkbtn" href="${esc(l.map)}" target="_blank" rel="noopener">Depth map (PDF) ↗</a>` : ''}${l.u ? `<a class="linkbtn" href="${esc(l.u)}" target="_blank" rel="noopener">DEC page ↗</a>` : ''}</div>
+    iceSection(w.ice) + stockSummary(s) +
+    `<div class="btnrow">${l.map || w.ice?.map ? `<a class="linkbtn" href="${esc(l.map || w.ice.map)}" target="_blank" rel="noopener">Depth map ↗</a>` : ''}${l.u ? `<a class="linkbtn" href="${esc(l.u)}" target="_blank" rel="noopener">DEC page ↗</a>` : ''}</div>
      <div class="btnrow"><button class="primary" id="pinHere">Drop pin here</button></div>`);
   $('pinHere').onclick = () => { $('info').hidden = true; editWaypoint(null, {lng: w.lng, lat: w.lat}); };
+}
+
+const mapsSearch = (q, near) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q + (near ? ', ' + near : '') + ', NY')}`;
+const mapsTo = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+function iceSection(e) {
+  if (!e) return '';
+  const pts = e.pts || [];
+  return `<div class="scard ice"><b>🧊 Ice fishing allowed</b><span>${e.acc ? 'Access: ' + esc(e.acc) : ''}</span>
+    ${pts.length ? `<span>${plural(pts.length, 'public parking spot')} marked on the map (blue P).</span>` : `<span>No parking lot is mapped for this lake.</span>
+      ${e.acc ? `<a class="linkbtn" href="${mapsSearch(e.acc.split(/[;·]/)[0], e.t || e.n)}" target="_blank" rel="noopener">Find this access in Maps ↗</a>` : ''}`}</div>`;
+}
+function showIce(wi, pi) {
+  const e = iceList[wi], p = e?.pts?.[pi]; if (!p) return;
+  setHi(null);
+  const w = waters?.find(x => x.ice === e);
+  showInfo(`<span class="tag ice">Ice fishing access</span><h2>${esc(e.n)}</h2>` + kv([
+    ['Parking', p.k === 'launch' ? `Boat launch (${p.nm.toLowerCase()})` : p.nm], ['Spots', p.sp ? p.sp + ' cars' : ''], ['Run by', p.by], ['Notes', p.note],
+    ['DEC access note', e.acc], ['From you', me ? distBearing(me, p) : '']]) +
+    `<p class="note">⚠️ Not every lot is plowed in winter. Check ice yourself: stay off anything under about 4 inches of solid clear ice.</p>
+    <div class="btnrow"><a class="linkbtn" href="${mapsTo(p)}" target="_blank" rel="noopener">Directions ↗</a>${w ? '<button id="iceLake">Lake info</button>' : ''}<button id="icePin">Drop pin here</button></div>`);
+  if (w) $('iceLake').onclick = () => showWater(w.id);
+  $('icePin').onclick = () => { $('info').hidden = true; editWaypoint(null, {lng: p.lng, lat: p.lat}); };
 }
 
 // finder
@@ -2033,14 +2076,14 @@ function renderFinder() {
     if (finder.sp.length && !finder.sp.some(x => spOf(w).has(x))) return false;
     if (finder.top && !(w.lake?.top && (!finder.sp.length || w.lake.top.some(x => finder.sp.includes(x))))) return false;
     if (finder.stocked && !(lastStock(w) >= now - 3)) return false;
-    if (finder.ice && w.lake?.ice !== 'yes') return false;
+    if (finder.ice && !(w.ice || w.lake?.ice === 'yes')) return false;
     if (finder.map && !w.lake?.map) return false;
     return true;
   }).sort((a, b) => a.d - b.d).slice(0, 80);
   $('finderList').innerHTML = `<p class="note">${res.length === 80 ? '80+' : res.length} spot${res.length === 1 ? '' : 's'} within ${finder.miles} mi of ${me ? 'you' : 'the map center'}</p>` +
     `<ul class="seasonlist">${res.map(({w, d}) => {
       const l = w.lake || {}, st = lastStock(w);
-      const bits = [l.ac ? Math.round(l.ac).toLocaleString() + ' ac' : '', l.md ? `avg ${l.md} ft` : '', st ? `stocked ${st}` : '', l.ice === 'yes' ? 'ice OK' : ''].filter(Boolean).join(' · ');
+      const bits = [l.ac ? Math.round(l.ac).toLocaleString() + ' ac' : '', l.md ? `avg ${l.md} ft` : '', st ? `stocked ${st}` : '', w.ice?.pts?.length ? `ice OK · ${w.ice.pts.length} parking` : (w.ice || l.ice === 'yes') ? 'ice OK' : ''].filter(Boolean).join(' · ');
       const sp = (finder.sp.length ? [...spOf(w)].filter(x => finder.sp.includes(x)) : (l.sp || [])).slice(0, 5).join(', ');
       const star = l.top && (!finder.sp.length || l.top.some(x => finder.sp.includes(x)));
       return `<li data-w="${w.id}"><span class="sinfo"><b>${star ? '⭐ ' : ''}${esc(w.n)}</b><small>${esc([bits, sp].filter(Boolean).join(' · '))}</small></span><span class="sbadge">${d < 10 ? d.toFixed(1) : Math.round(d)} mi</span></li>`;
@@ -2073,7 +2116,7 @@ function setMode(m, quiet) {
 }
 $('modeSw').onclick = e => { const b = e.target.closest('button[data-mode]'); if (b && b.dataset.mode !== mode) setMode(b.dataset.mode); };
 $('fishBtn').onclick = () => { openPanel('fish'); renderFish(); };
-[['ovWaters', 'waters'], ['ovTrout', 'trout'], ['ovFacc', 'facc'], ['ovFpts', 'fpts'], ['ovGauges', 'gauges']].forEach(([id, k]) => {
+[['ovIce', 'ice'], ['ovWaters', 'waters'], ['ovTrout', 'trout'], ['ovFacc', 'facc'], ['ovFpts', 'fpts'], ['ovGauges', 'gauges']].forEach(([id, k]) => {
   $(id).checked = prefs[k]; $(id).onchange = e => { prefs[k] = e.target.checked; applyLayers(); if (k === 'gauges') fetchGauges(true); };
 });
 map.on('moveend', () => fetchGauges());
