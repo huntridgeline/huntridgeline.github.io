@@ -2427,6 +2427,7 @@ const inB = (w, d, pad = 0) => w.lng > d.b[0] - pad && w.lng < d.b[2] + pad && w
 const depthFor = w => depthIdx?.find(d => wnorm(d.n) === wnorm(w.n) && inB(w, d, 0.01))
   || depthIdx?.find(d => inB(w, d) && wnorm(d.n).split(' ')[0] === wnorm(w.n).split(' ')[0]);
 function depthNote(w) {
+  if (!depthIdx) { const p = loadDepth(); if (p) p.then(() => { const s = $('depthSlot'); if (s && depthFor(w)) { s.outerHTML = depthNote(w); wireDepth(w); } }); return '<div id="depthSlot"></div>'; }
   const d = depthFor(w); if (!d) return '';
   return `<div class="scard"><b>📏 Depth map on the map</b><span>DEC’s depth contours for ${esc(d.n)}, fitted to the real shoreline. Zoom in on the lake to see the lines and depths.</span>
     <small>Hand-drawn by DEC, so lines can be off by a boat length or more. For finding fish, not for navigation.</small>
@@ -2441,7 +2442,9 @@ $('ovDepth').checked = prefs.depth; $('ovDepth').onchange = e => { prefs.depth =
 
 /* Hunt / Fish switch */
 function setMode(m, quiet) {
+  $('results').hidden = true;
   mode = m === 'fish' ? 'fish' : 'hunt'; store.set('mode', mode);
+  if (mode === 'fish') setTimeout(loadDepth);
   document.body.classList.toggle('fish', mode === 'fish');
   document.querySelectorAll('#modeSw button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   if (panels.season && mode === 'fish') panels.season.hidden = true;
@@ -2485,6 +2488,6 @@ map.on('load', startup);
 startup();
 setTimeout(startup, 500);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { $('dlg').hidden = true; setAdding(false); if (measuring) setMeasuring(false); Object.values(panels).forEach(p => p.hidden = true); }
+  if (e.key === 'Escape') { $('dlg').hidden = true; $('results').hidden = true; setAdding(false); if (measuring) setMeasuring(false); Object.values(panels).forEach(p => p.hidden = true); }
 });
 }
