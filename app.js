@@ -216,7 +216,7 @@ map.on('mousemove', e => showCoords(e.lngLat));
 map.on('move', () => { if (!matchMedia('(hover:hover)').matches) showCoords(map.getCenter()); });
 
 /* ---------- panels ---------- */
-const panels = {finder: $('panelFinder'), fish: $('panelFish'), season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
+const panels = {wx: $('panelWx'), finder: $('panelFinder'), fish: $('panelFish'), season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
 const openPanel = name => Object.entries(panels).forEach(([k, p]) => p.hidden = k !== name ? true : !p.hidden);
 $('btnLayers').onclick = () => openPanel('layers');
 $('btnList').onclick = () => { renderList(); openPanel('list'); };
@@ -332,7 +332,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 39;
+const APP_VERSION = 40;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -2103,6 +2103,140 @@ $('finderList').onclick = e => { const li = e.target.closest('li[data-w]'); if (
   if (matchMedia('(max-width:600px)').matches) panels.finder.hidden = true;
   map.flyTo({center: [w.lng, w.lat], zoom: Math.max(map.getZoom(), 13)}); showWater(w.id); };
 
+
+/* ---------- weather & barometric pressure (Open-Meteo, free, no key) ---------- */
+const WX_CODES = {0: ['☀️', 'Clear'], 1: ['🌤️', 'Mostly clear'], 2: ['⛅', 'Partly cloudy'], 3: ['☁️', 'Cloudy'], 45: ['🌫️', 'Fog'], 48: ['🌫️', 'Freezing fog'],
+  51: ['🌦️', 'Light drizzle'], 53: ['🌦️', 'Drizzle'], 55: ['🌧️', 'Heavy drizzle'], 56: ['🌧️', 'Freezing drizzle'], 57: ['🌧️', 'Freezing drizzle'],
+  61: ['🌦️', 'Light rain'], 63: ['🌧️', 'Rain'], 65: ['🌧️', 'Heavy rain'], 66: ['🌧️', 'Freezing rain'], 67: ['🌧️', 'Freezing rain'],
+  71: ['🌨️', 'Light snow'], 73: ['🌨️', 'Snow'], 75: ['❄️', 'Heavy snow'], 77: ['🌨️', 'Snow grains'], 80: ['🌦️', 'Rain showers'], 81: ['🌧️', 'Rain showers'], 82: ['⛈️', 'Heavy showers'],
+  85: ['🌨️', 'Snow showers'], 86: ['❄️', 'Heavy snow showers'], 95: ['⛈️', 'Thunderstorm'], 96: ['⛈️', 'Thunderstorm, hail'], 99: ['⛈️', 'Thunderstorm, hail']};
+const wxc = c => WX_CODES[c] || ['🌡️', ''];
+const inHg = hpa => hpa * 0.02953;
+let wx = store.get('wx', null);   // last forecast (kept for no service)
+async function fetchWx(force) {
+  const c = map.getCenter();
+  if (!force && wx && !wx.saved && Date.now() - wx.at < 15 * 60e3 && distM(wx.where, c) < 10000) return renderWx();
+  if (offline && !wx) { $('wxBody').innerHTML = '<p class="note">No service, and no saved weather yet.</p>'; return; }
+  if (offline) { wx.saved = true; return renderWx(); }
+  try {
+    const q = new URLSearchParams({latitude: c.lat.toFixed(3), longitude: c.lng.toFixed(3),
+      current: 'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m',
+      hourly: 'temperature_2m,precipitation_probability,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m',
+      daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,snowfall_sum',
+      temperature_unit: 'fahrenheit', wind_speed_unit: 'mph', precipitation_unit: 'inch', timezone: 'auto', past_days: '1', forecast_days: '7'});
+    const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?${q}`)).json();
+    if (!j.current || !j.hourly) throw new Error(j.reason || 'no data');
+    wx = {at: Date.now(), where: {lng: c.lng, lat: c.lat}, cur: j.current, h: j.hourly, d: j.daily, off: j.utc_offset_seconds};
+    store.set('wx', wx);
+  } catch {
+    if (wx) wx.saved = true;
+    else { $('wxTxt').textContent = 'Weather'; $('wxBody').innerHTML = '<p class="note">Couldn\'t load the weather. Check your signal, then tap Refresh.</p>'; return; }
+  }
+  renderWx();
+}
+// hourly times come back in the place's local time ("2026-12-08T15:00"); turn them into real moments
+const wxTime = t => new Date(Date.parse(t + 'Z') - (wx?.off || 0) * 1000);
+function pressureInfo() {
+  const h = wx.h, now = Date.now();
+  const times = h.time.map(t => +wxTime(t));
+  let i = times.findIndex(t => t > now) - 1; if (i < 0) i = times.length - 1;
+  const p = h.pressure_msl.map(inHg), at = k => p[Math.max(0, Math.min(p.length - 1, k))];
+  const d3 = at(i) - at(i - 3), d24 = at(i) - at(i - 24), n12 = at(i + 12) - at(i);
+  const word = d => Math.abs(d) < 0.02 ? 'steady' : d > 0 ? (d > 0.06 ? 'rising fast' : 'rising') : (d < -0.06 ? 'falling fast' : 'falling');
+  return {i, p, times, now: at(i), d3, d24, n12, trend: word(d3), next: word(n12 / 4 * 3)};
+}
+function outlook(pi) {
+  const fish = mode === 'fish', frontPassed = pi.d24 < -0.1 && pi.d3 > 0.02, falling = pi.d3 <= -0.02, rising = pi.d3 >= 0.02;
+  const coming = pi.n12 <= -0.08;
+  if (fish) {
+    if (falling || coming) return ['good', 'Falling pressure ahead of weather: fish often feed harder before a front. A good time to be out.'];
+    if (frontPassed || (rising && pi.now > 30.2)) return ['slow', 'High, rising pressure after a front: the bite often slows. Fish slower and deeper, with smaller baits.'];
+    if (rising) return ['ok', 'Rising pressure: the bite often picks back up as the weather settles.'];
+    return ['ok', 'Steady pressure: fish are usually on their normal patterns.'];
+  }
+  if (frontPassed) return ['good', 'A front just passed and pressure is climbing: one of the best times for deer movement, especially if it got colder.'];
+  if (falling || coming) return ['good', 'Pressure is dropping ahead of a front: deer often feed before the weather turns.'];
+  if (rising) return ['ok', 'Rising pressure: deer movement usually picks up as the weather clears.'];
+  return ['ok', 'Steady pressure: expect normal movement around dawn and dusk.'];
+}
+function moonPhase(d = new Date()) {
+  const syn = 29.530588853, age = (((d - Date.UTC(2000, 0, 6, 18, 14)) / 864e5) % syn + syn) % syn;
+  const illum = (1 - Math.cos(2 * Math.PI * age / syn)) / 2;
+  const names = [['🌑', 'New moon'], ['🌒', 'Waxing crescent'], ['🌓', 'First quarter'], ['🌔', 'Waxing gibbous'], ['🌕', 'Full moon'], ['🌖', 'Waning gibbous'], ['🌗', 'Last quarter'], ['🌘', 'Waning crescent']];
+  const [ic, nm] = names[Math.round(age / syn * 8) % 8];
+  const toFull = ((syn / 2 - age) % syn + syn) % syn, toNew = syn - age;
+  return {ic, nm, pct: Math.round(illum * 100), toFull: Math.round(toFull), toNew: Math.round(toNew)};
+}
+function pressureChart(pi) {
+  // one line: the last 24 hours (solid) and the forecast (dashed), with a "now" line; tap or hover to read a value
+  const from = Math.max(0, pi.i - 24), to = Math.min(pi.p.length - 1, pi.i + 48);
+  const xs = [], W = 320, H = 130, L = 6, R = 40, T = 10, B = 22;
+  const ps = pi.p.slice(from, to + 1), lo = Math.min(...ps) - 0.03, hi = Math.max(...ps) + 0.03;
+  const x = k => L + (k - from) / (to - from) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const path = (a, b) => pi.p.slice(a, b + 1).map((v, k) => `${k ? 'L' : 'M'}${x(a + k).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const ticks = [lo + 0.03, (lo + hi) / 2, hi - 0.03];
+  const days = [];
+  for (let k = from; k <= to; k++) { const d = new Date(pi.times[k]); if (d.getHours() === 0 && k > from) days.push(`<line x1="${x(k)}" x2="${x(k)}" y1="${T}" y2="${H - B}" class="wxgrid"/><text x="${x(k) + 3}" y="${H - 8}" class="wxax">${d.toLocaleDateString([], {weekday: 'short'})}</text>`); }
+  return `<svg class="wxchart" viewBox="0 0 ${W} ${H}" data-from="${from}" data-to="${to}" role="img" aria-label="Barometric pressure, last 24 hours and next 48 hours">
+    ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="wxgrid"/><text x="${W - R + 4}" y="${y(v) + 4}" class="wxax">${v.toFixed(2)}</text>`).join('')}
+    ${days.join('')}
+    <path d="${path(from, pi.i)}" class="wxline"/><path d="${path(pi.i, to)}" class="wxline fc"/>
+    <line x1="${x(pi.i)}" x2="${x(pi.i)}" y1="${T}" y2="${H - B}" class="wxnow"/><text x="${x(pi.i)}" y="${H - 8}" class="wxax now" text-anchor="middle">Now</text>
+    <circle cx="${x(pi.i)}" cy="${y(pi.now)}" r="4.5" class="wxdot"/>
+    <g class="wxhover" visibility="hidden"><line y1="${T}" y2="${H - B}" class="wxcross"/><circle r="4" class="wxdot"/></g>
+  </svg><div class="wxtip" id="wxTip">Tap the chart to read the pressure at any hour</div>`;
+}
+function wireChart(pi) {
+  const svg = document.querySelector('#wxBody .wxchart'); if (!svg) return;
+  const from = +svg.dataset.from, to = +svg.dataset.to, W = 320, L = 6, R = 40, T = 10, B = 22, H = 130;
+  const ps = pi.p.slice(from, to + 1), lo = Math.min(...ps) - 0.03, hi = Math.max(...ps) + 0.03;
+  const g = svg.querySelector('.wxhover');
+  const show = ev => {
+    const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) / r.width * W;
+    const k = Math.max(from, Math.min(to, Math.round(from + (px - L) / (W - L - R) * (to - from))));
+    const cx = L + (k - from) / (to - from) * (W - L - R), cy = T + (hi - pi.p[k]) / (hi - lo) * (H - T - B);
+    g.setAttribute('visibility', 'visible'); g.querySelector('line').setAttribute('x1', cx); g.querySelector('line').setAttribute('x2', cx);
+    g.querySelector('circle').setAttribute('cx', cx); g.querySelector('circle').setAttribute('cy', cy);
+    const t = new Date(pi.times[k]);
+    $('wxTip').textContent = `${t.toLocaleString([], {weekday: 'short', hour: 'numeric'})} · ${pi.p[k].toFixed(2)} inHg${k > pi.i ? ' (forecast)' : ''}`;
+  };
+  svg.addEventListener('pointermove', show); svg.addEventListener('pointerdown', show);
+}
+function renderWx() {
+  if (!wx) { $('wxTxt').textContent = 'Weather…'; return; }
+  const c = wx.cur, [ic, desc] = wxc(c.weather_code), pi = pressureInfo();
+  const arrowCh = pi.trend.startsWith('rising') ? '↑' : pi.trend.startsWith('falling') ? '↓' : '→';
+  $('wxTxt').textContent = `${ic} ${Math.round(c.temperature_2m)}° · ${pi.now.toFixed(2)} ${arrowCh}${wx.saved ? ' (saved)' : ''}`;
+  if (panels.wx.hidden) return;
+  const [tone, tip] = outlook(pi), moon = moonPhase();
+  const sign = d => (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(2);
+  const hrs = [];
+  for (let k = pi.i + 1; k <= pi.i + 24 && k < wx.h.time.length; k += 2) {
+    const t = wxTime(wx.h.time[k]);
+    hrs.push(`<li><span>${t.toLocaleTimeString([], {hour: 'numeric'})}</span><span>${wxc(wx.h.weather_code[k])[0]}</span><b>${Math.round(wx.h.temperature_2m[k])}°</b><small>${wx.h.precipitation_probability[k] ?? 0}%</small><small>${inHg(wx.h.pressure_msl[k]).toFixed(2)}</small></li>`);
+  }
+  const days = (wx.d?.time || []).map((t, k) => {
+    const d = new Date(t + 'T12:00'); if (d < today0() && k === 0) return '';
+    const snow = wx.d.snowfall_sum?.[k], rain = wx.d.precipitation_sum?.[k];
+    return `<tr><td>${daysTo(d) === 0 ? 'Today' : d.toLocaleDateString([], {weekday: 'short'})}</td><td>${wxc(wx.d.weather_code[k])[0]} ${esc(wxc(wx.d.weather_code[k])[1])}</td><td><b>${Math.round(wx.d.temperature_2m_max[k])}°</b> / ${Math.round(wx.d.temperature_2m_min[k])}°</td><td>${wx.d.precipitation_probability_max[k] ?? 0}%${snow >= 0.1 ? ` · ${snow.toFixed(1)}" snow` : rain >= 0.05 ? ` · ${rain.toFixed(2)}"` : ''}</td></tr>`;
+  }).join('');
+  $('wxBody').innerHTML = `<div class="wxnowrow"><span class="wxic">${ic}</span><div><b>${Math.round(c.temperature_2m)}°F</b><small>${esc(desc)} · feels like ${Math.round(c.apparent_temperature)}° · humidity ${c.relative_humidity_2m}%</small>
+      <small>Wind ${dirOf(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} mph, gusts ${Math.round(c.wind_gusts_10m)}</small></div></div>
+    <h3>Barometric pressure</h3>
+    <div class="sgrid three"><div><small>Now</small><b>${pi.now.toFixed(2)}</b><small>inHg</small></div><div><small>Last 3 hours</small><b>${sign(pi.d3)}</b><small>${pi.trend}</small></div><div><small>Last 24 hours</small><b>${sign(pi.d24)}</b><small>next 12 h: ${pi.next}</small></div></div>
+    ${pressureChart(pi)}
+    <div class="scard wxout ${tone}"><b>${mode === 'fish' ? '🎣 Fishing outlook' : '🦌 Deer movement outlook'}</b><span>${esc(tip)}</span><small>A rule of thumb from pressure only, not a promise.</small></div>
+    <h3>Next 24 hours</h3><p class="note">Each box: temperature, chance of rain or snow, pressure (inHg).</p><ul class="wxhours">${hrs.join('')}</ul>
+    <h3>7 days</h3><table class="wxdays"><tbody>${days}</tbody></table>
+    <h3>Moon</h3><div class="scard"><b>${moon.ic} ${moon.nm} · ${moon.pct}% lit</b><span>${moon.toFull <= 15 && moon.pct < 97 ? `Full moon in ${moon.toFull} days` : `New moon in ${moon.toNew} days`}</span></div>
+    <p class="note">${wx.saved ? `Saved ${new Date(wx.at).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})} (no service). ` : ''}For the map center. Weather: Open-Meteo.</p>`;
+  wireChart(pi);
+}
+$('wxBtn').onclick = () => { openPanel('wx'); renderWx(); fetchWx(); };
+$('wxRefresh').onclick = () => fetchWx(true);
+map.on('moveend', () => { if (wx && distM(wx.where, map.getCenter()) > 10000) fetchWx(); });
+setInterval(() => fetchWx(), 15 * 60e3);
+
 /* Hunt / Fish switch */
 function setMode(m, quiet) {
   mode = m === 'fish' ? 'fish' : 'hunt'; store.set('mode', mode);
@@ -2111,7 +2245,7 @@ function setMode(m, quiet) {
   if (panels.season && mode === 'fish') panels.season.hidden = true;
   if (panels.fish && mode === 'hunt') panels.fish.hidden = true;
   if (map.style && map.style._loaded) { applyLayers(); updateCones(); if (mode === 'fish') { addFishIcons(); loadFish(); loadWaters(); fetchGauges(); drawGauges(); } }
-  renderSun(); renderFish();
+  renderSun(); renderFish(); if (wx) renderWx();
   if (!quiet) toast(mode === 'fish' ? 'Fish mode · trout streams, launches, stream gauges' : 'Hunt mode');
 }
 $('modeSw').onclick = e => { const b = e.target.closest('button[data-mode]'); if (b && b.dataset.mode !== mode) setMode(b.dataset.mode); };
@@ -2132,7 +2266,7 @@ renderFish();
 let started = false;
 function startup() {
   if (started || !(map.style && map.style._loaded && map.getSource('arcParcels'))) return; started = true;
-  setupParcels(); drawMarkers(); renderStatus(); fetchWind(true);
+  setupParcels(); drawMarkers(); renderStatus(); fetchWind(true); fetchWx(true);
   drawTracks(); renderRec();
   if (rec && !rec.paused) { keepAwake(true); startWatch(); toast('Still recording your track'); }
   loadSavedParcels().then(() => { renderOff(); if (offline) setOffline(true); });
