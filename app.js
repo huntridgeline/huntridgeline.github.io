@@ -225,7 +225,7 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 /* ---------- layer toggles ---------- */
 const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
 let mode = store.get('mode', 'hunt') === 'fish' ? 'fish' : 'hunt';   // Hunt or Fish
-const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, facc:true, fpts:true, gauges:true, waters:true, ice:true, scent:true, ex:1.5}, store.get('prefs', {}));
+const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, depth:true, facc:true, fpts:true, gauges:true, waters:true, ice:true, scent:true, ex:1.5}, store.get('prefs', {}));
 function applyLayers() {
   const base = offline ? (prefs.base === 'topo' ? 'topo' : 'usgs') : prefs.base;  // with no service, use what offline areas saved
   vis('usgs', base === 'usgs' || (offline && base === 'topo'));  // saved imagery shows where no topo was saved
@@ -236,6 +236,7 @@ function applyLayers() {
   ['fish-stream-case','fish-stream','fish-special','fish-stream-label'].forEach(l => vis(l, fish && prefs.trout));
   vis('fish-access', fish && prefs.facc); vis('water-pt', fish && prefs.waters); vis('ice-pt', fish && prefs.ice); vis('fish-pts', fish && prefs.fpts); vis('gauge-pt', fish && prefs.gauges);
   vis('wmu', prefs.wmu && !fish);
+  syncDepth();
   vis('slope', prefs.slope); vis('contour-line', prefs.con); vis('contour-label', prefs.con);
   vis('topo-con', base === 'topo' && !prefs.con); vis('topo-con-label', base === 'topo' && !prefs.con);
   ['arc-fill','arc-line','rg-fill','rg-line', ...COUNTY_SERVICES.map((c, i) => 'cty' + i)].forEach(l => vis(l, prefs.par));
@@ -332,7 +333,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1432,6 +1433,7 @@ function offPlan(b) {
   for (const [z, x, y] of tilesIn(b, OFF_ZOOM.dec)) urls.push(exportUrl(NYS_DEC, 'show:2').replace('{bbox-epsg-3857}', bbox3857(z, x, y)));
   for (const [z, x, y] of tilesIn(b, [11, 14])) urls.push(exportUrl(FISH_SVC, 'show:2').replace('{bbox-epsg-3857}', bbox3857(z, x, y)));
   urls.push('https://demotiles.maplibre.org/font/Open%20Sans%20Semibold/0-255.pbf');
+  for (const d of depthIdx || []) if (d.b[0] < b.e && d.b[2] > b.w && d.b[1] < b.n && d.b[3] > b.s) urls.push(depthUrl(d));
   return urls;
 }
 function estimate() {
@@ -2018,9 +2020,9 @@ function showWater(id) {
   const depth = [l.md ? `average ${l.md} ft` : '', l.xd ? `deepest ${l.xd} ft` : ''].filter(Boolean).join(', ');
   if (w.ice && !w.lake && !s) {   // an ice-fishing water with no other details
     showInfo(`<span class="tag fish">Ice fishing</span><h2>${esc(w.n)}</h2>` + kv([['Where', [w.ice.t, w.ice.c && w.ice.c + ' County'].filter(Boolean).join(', ')], ['From you', me ? distBearing(me, w) : '']]) +
-      (w.ice.spt ? `<div class="spchips">${w.ice.spt.split(/,\s*/).filter(Boolean).map(x => `<span>${esc(x.trim())}</span>`).join('')}</div>` : '') + iceSection(w.ice) +
+      depthNote(w) + (w.ice.spt ? `<div class="spchips">${w.ice.spt.split(/,\s*/).filter(Boolean).map(x => `<span>${esc(x.trim())}</span>`).join('')}</div>` : '') + iceSection(w.ice) +
       `<div class="btnrow">${w.ice.map ? `<a class="linkbtn" href="${esc(w.ice.map)}" target="_blank" rel="noopener">Depth map ↗</a>` : ''}</div>` + reportLinks(w.n));
-    iceForWater(w);
+    iceForWater(w); wireDepth(w);
     return;
   }
   showInfo(`<span class="tag fish">${w.lake ? (/pond/i.test(w.n) ? 'Pond' : /river|creek|kill|brook/i.test(w.n) ? 'Stream' : 'Lake') : s?.k === 's' ? 'Stocked stream' : 'Stocked water'}</span><h2>${esc(w.n)}</h2>` +
@@ -2030,10 +2032,11 @@ function showWater(id) {
     (l.sp?.length ? `<div class="spchips">${l.sp.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : '') +
     (l.tip ? `<p class="note">${esc(l.tip)}</p>` : '') + (l.mgmt ? `<p class="note">${esc(l.mgmt)}</p>` : '') +
     (l.acc ? `<details><summary>Access</summary><p class="note">${esc(l.acc)}</p></details>` : '') +
-    (w.ice ? iceSection(w.ice) : l.ice === 'yes' && !isStream(w.n) && iceSeason() ? '<div id="iceEst"><p class="note">Working out an ice estimate…</p></div>' : '') + stockSummary(s) +
+    depthNote(w) + (w.ice ? iceSection(w.ice) : l.ice === 'yes' && !isStream(w.n) && iceSeason() ? '<div id="iceEst"><p class="note">Working out an ice estimate…</p></div>' : '') + stockSummary(s) +
     `<div class="btnrow">${l.map || w.ice?.map ? `<a class="linkbtn" href="${esc(l.map || w.ice.map)}" target="_blank" rel="noopener">Depth map ↗</a>` : ''}${l.u ? `<a class="linkbtn" href="${esc(l.u)}" target="_blank" rel="noopener">DEC page ↗</a>` : ''}</div>
      ${reportLinks(w.n)}<div class="btnrow"><button class="primary" id="pinHere">Drop pin here</button></div>`);
   if (w.ice || (l.ice === 'yes' && !isStream(w.n))) iceForWater(w);
+  wireDepth(w);
   $('pinHere').onclick = () => { $('info').hidden = true; editWaypoint(null, {lng: w.lng, lat: w.lat}); };
 }
 
@@ -2390,6 +2393,51 @@ $('wxBtn').onclick = () => { openPanel('wx'); renderWx(); fetchWx(); };
 $('wxRefresh').onclick = () => fetchWx(true);
 map.on('moveend', () => { if (wx && distM(wx.where, map.getCenter()) > 10000) fetchWx(); });
 setInterval(() => fetchWx(), 15 * 60e3);
+
+/* ---------- lake depth maps: DEC contour maps fitted to the real shoreline (tools/build_depth.py) ---------- */
+let depthIdx = null, depthLoading = null;
+const depthShown = new Set();
+function loadDepth() {
+  if (depthIdx || depthLoading) return depthLoading;
+  return depthLoading = fetch('data/depth.json?v=' + APP_VERSION).then(r => r.json()).then(j => { depthIdx = j.maps || []; depthLoading = null; syncDepth(); })
+    .catch(() => { depthLoading = null; });
+}
+const depthUrl = d => new URL('data/depth/' + d.f + '?v=' + APP_VERSION, location.href).href;
+const bCenter = d => ({lng: (d.b[0] + d.b[2]) / 2, lat: (d.b[1] + d.b[3]) / 2});
+function syncDepth() {
+  if (!map.style || !map.style._loaded) return;
+  const want = new Set();
+  if (mode === 'fish' && prefs.depth && map.getZoom() >= 10) {
+    if (!depthIdx) { loadDepth(); return; }
+    const b = map.getBounds(), c = map.getCenter();
+    depthIdx.filter(d => d.b[0] < b.getEast() && d.b[2] > b.getWest() && d.b[1] < b.getNorth() && d.b[3] > b.getSouth())
+      .sort((x, y) => distM(c, bCenter(x)) - distM(c, bCenter(y))).slice(0, 12).forEach(d => want.add(d.f));
+  }
+  for (const f of [...depthShown]) if (!want.has(f)) { const id = 'dm-' + f; if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); depthShown.delete(f); }
+  const before = ['fish-access', 'fish-stream-case', 'water-pt'].find(l => map.getLayer(l));
+  for (const d of depthIdx || []) {
+    if (!want.has(d.f) || depthShown.has(d.f)) continue;
+    const id = 'dm-' + d.f, [w, s, e, n] = d.b;
+    map.addSource(id, {type: 'image', url: depthUrl(d), coordinates: [[w, n], [e, n], [e, s], [w, s]]});
+    map.addLayer({id, type: 'raster', source: id, paint: {'raster-opacity': 0.92, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}}, before);
+    depthShown.add(d.f);
+  }
+}
+const inB = (w, d, pad = 0) => w.lng > d.b[0] - pad && w.lng < d.b[2] + pad && w.lat > d.b[1] - pad && w.lat < d.b[3] + pad;
+const depthFor = w => depthIdx?.find(d => wnorm(d.n) === wnorm(w.n) && inB(w, d, 0.01))
+  || depthIdx?.find(d => inB(w, d) && wnorm(d.n).split(' ')[0] === wnorm(w.n).split(' ')[0]);
+function depthNote(w) {
+  const d = depthFor(w); if (!d) return '';
+  return `<div class="scard"><b>📏 Depth map on the map</b><span>DEC’s depth contours for ${esc(d.n)}, fitted to the real shoreline. Zoom in on the lake to see the lines and depths.</span>
+    <small>Hand-drawn by DEC, so lines can be off by a boat length or more. For finding fish, not for navigation.</small>
+    <div class="btnrow"><button type="button" id="depthGo">Show depth map</button><a class="linkbtn" href="${esc(d.src)}" target="_blank" rel="noopener">DEC original (PDF) ↗</a></div></div>`;
+}
+function wireDepth(w) {
+  const d = depthFor(w), b = $('depthGo'); if (!d || !b) return;
+  b.onclick = () => { $('info').hidden = true; if (!prefs.depth) { prefs.depth = true; $('ovDepth').checked = true; applyLayers(); } map.fitBounds([[d.b[0], d.b[1]], [d.b[2], d.b[3]]], {padding: 30, maxZoom: 15}); };
+}
+map.on('moveend', syncDepth);
+$('ovDepth').checked = prefs.depth; $('ovDepth').onchange = e => { prefs.depth = e.target.checked; applyLayers(); };
 
 /* Hunt / Fish switch */
 function setMode(m, quiet) {

@@ -283,3 +283,5 @@ details.news summary small{color:var(--mute)}
 details.news .linkbtn{display:inline-block;margin-top:4px}
 #repWx{cursor:pointer}
 .scard.wxout b small{font-weight:400;color:var(--mute)}
+
+.sw.dep{background:repeating-linear-gradient(0deg,#0d3b5c 0 3px,#fff 3px 4px)}
