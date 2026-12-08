@@ -26,7 +26,8 @@ REGION_BOX = {'3': (-75.2, 41.1, -73.4, 42.6), '4': (-75.5, 41.9, -73.25, 43.0),
               '6': (-76.3, 43.0, -74.4, 45.05), '7': (-77.0, 42.0, -75.2, 43.75), '8': (-78.1, 41.95, -76.5, 43.4),
               '9': (-79.8, 41.95, -77.7, 43.4), '1': (-74.1, 40.5, -71.8, 41.3), '2': (-74.3, 40.45, -73.6, 40.95)}
 # checked by eye and still wrong after fitting (matched the legend box, or the outline doesn't fit the drawing)
-BAD_FIT = {'weller-pond-region-5', 'upper-st-regis-lake-region-5'}
+BAD_FIT = {'weller-pond-region-5', 'upper-st-regis-lake-region-5', 'oneida-lake-east-region-7', 'oneida-lake-west-region-7',
+           'lake-bonaparte-region-6', 'prospect-park-lake-region-2', 'fourth-lake-region-3', 'effley-falls-pond-region-6'}
 REGION_BOX = {k: (w - 0.2, s - 0.2, e + 0.2, n + 0.2) for k, (w, s, e, n) in REGION_BOX.items()}   # loose: county lines don't follow boxes
 
 html_unescape = html.unescape
@@ -268,6 +269,10 @@ def warp(pdf, rings, work):
     band = comp & ~nd.binary_erosion(comp, iterations=5)   # the drawn shoreline itself: the real one is on the map
     bandh = np.kron(band, np.ones((2, 2), bool))[:hi.shape[0], :hi.shape[1]]
     hi[:bandh.shape[0], :bandh.shape[1]][bandh] = 255
+    return render(hi, rings, src, dst, sc, rms)
+
+def render(hi, rings, src, dst, sc, rms, keep=None):
+    """Rubber-sheet the page so the drawn shoreline (dst, 100 dpi px) lands on the real one (src, meters); keep the ink inside the lake."""
     cen = src.mean(0); scl = src.std(); W = tps_fit((src - cen) / scl, dst, 0.02)
     xs = np.array([p[0] for r in rings for p in r]); ys = np.array([p[1] for r in rings for p in r])
     x0, x1, y0, y1 = xs.min() - 30, xs.max() + 30, ys.min() - 30, ys.max() + 30
@@ -279,6 +284,7 @@ def warp(pdf, rings, work):
     ri, ci = np.meshgrid(np.arange(Hd) / st, np.arange(Wd) / st, indexing='ij')
     U = nd.map_coordinates(cuv[..., 0], [ri, ci], order=1); V = nd.map_coordinates(cuv[..., 1], [ri, ci], order=1)
     samp = nd.map_coordinates(hi, [V, U], order=1, cval=255)
+    if keep is not None: samp[nd.map_coordinates(keep.astype(np.uint8), [V, U], order=0, cval=0) == 0] = 255   # only what this page shows
     m = Image.new('L', (Wd, Hd), 0); dr = ImageDraw.Draw(m)
     for r in rings: dr.polygon([((x - x0) / mpp, (y1 - y) / mpp) for x, y in r], fill=255)
     inside = nd.binary_erosion(np.array(m) > 0, iterations=2)
@@ -289,6 +295,82 @@ def warp(pdf, rings, work):
     rgba[..., :3] = (255 * (ink / np.maximum(a, 1e-6))).clip(0, 255)[..., None].astype(np.uint8); rgba[..., 3] = (a * 235).astype(np.uint8)
     tl, br = unmerc(x0, y1), unmerc(x1, y0)
     return {'img': Image.fromarray(rgba), 'iou': float(sc), 'rms': float(rms), 'b': [round(tl[0], 6), round(br[1], 6), round(br[0], 6), round(tl[1], 6)]}, None
+
+
+# Lakes DEC splits over several pages: the lake runs off the page, so its outline never closes.
+# Fit those by the printed scale (feet on the scale bar, read by eye) and by sliding the real shoreline over the drawing.
+PARTIAL = {'lake-george-north-region-5': 9275, 'lake-george-south-region-5': 8800}
+def warp_partial(pdf, rings, work, ft):
+    subprocess.run(['pdftoppm', '-r', '100', '-gray', '-png', '-singlefile', pdf, work + '_g'], check=True)
+    subprocess.run(['pdftoppm', '-r', '200', '-gray', '-png', '-singlefile', pdf, work + '_h'], check=True)
+    g = np.array(Image.open(work + '_g.png').convert('L'), np.int16); hi = np.array(Image.open(work + '_h.png').convert('L'), np.float32)
+    dark = g < 140; thick = nd.binary_dilation(nd.binary_erosion(dark, iterations=1), iterations=1)
+    xml = subprocess.run(['pdftotext', '-bbox', pdf, '-'], capture_output=True, text=True).stdout
+    m = re.search(r'xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">Scale:', xml)
+    if not m: return None, 'no scale'
+    k = 100 / 72; x0, y0, x1, y1 = [float(v) * k for v in m.groups()]; bar = 0
+    for y in range(int(y0) - 4, int(y1) + 4):
+        row = dark[y, int(x1):int(x1) + 300].astype(int); r = np.diff(np.r_[0, row, 0])
+        for a, b in zip(np.nonzero(r == 1)[0], np.nonzero(r == -1)[0]):
+            if 8 < a < 70 and b - a < 260: bar = max(bar, b - a)
+    if not bar: return None, 'no scale bar'
+    ppm = bar / (ft * 0.3048)
+    pts = np.array([q for r in rings for q in r[::max(1, len(r) // 1500)]]); cx, cy = pts[:, 0].mean(), pts[:, 1].mean()
+    H, Wd = g.shape; dist = nd.distance_transform_edt(~thick)
+    def place(p, P):
+        sc, asp, rot, tu, tv = p; c, s_ = math.cos(rot), math.sin(rot); X = P[:, 0] - cx; Y = P[:, 1] - cy
+        return sc * asp * (c * X + s_ * Y) + tu, -sc / asp * (-s_ * X + c * Y) + tv
+    def cost(p):
+        u, v = place(p, pts); ok = (u > 30) & (v > 30) & (u < Wd - 30) & (v < H - 30)
+        d = np.full(len(u), 40.0); d[ok] = dist[v[ok].astype(int), u[ok].astype(int)]
+        return np.where(ok, np.minimum(d, 40) ** 2, 1600 * 0.3).mean()
+    best = (1e9, None)
+    for fs in (0.75, 0.85, 1.0, 1.1, 1.25):
+        for rot in (-0.12, -0.06, 0, 0.06, 0.12):
+            for tu in range(-200, Wd + 200, 10):
+                for tv in range(-1500, H + 1500, 14):
+                    c = cost([ppm * fs, 1, rot, tu, tv])
+                    if c < best[0]: best = (c, [ppm * fs, 1.0, rot, tu, tv])
+    cb, p = best; steps = [ppm * 0.03, 0.03, 0.02, 4, 4]
+    for _ in range(100):
+        imp = False
+        for i in range(5):
+            for sg in (1, -1):
+                q = list(p); q[i] += sg * steps[i]; c = cost(q)
+                if c < cb: cb, p, imp = c, q, True
+        if not imp:
+            steps = [x / 2 for x in steps]
+            if steps[3] < 0.2: break
+    # control points: real shoreline points that land on the page, matched to the nearest drawn line
+    ev, eu = np.nonzero(thick); tree = cKDTree(np.c_[eu, ev]); src, dst = [], []
+    for r in rings:
+        r = np.array(r); seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(r, axis=0), axis=1))]
+        if seg[-1] < 150: continue
+        sm = np.arange(0, seg[-1], 40); P = np.c_[np.interp(sm, seg, r[:, 0]), np.interp(sm, seg, r[:, 1])]
+        u, v = place(p, P); ok = (u > 35) & (v > 35) & (u < Wd - 35) & (v < H - 35)
+        dd, ii = tree.query(np.c_[u, v]); ok &= dd < 8
+        src += list(P[ok]); dst += list(np.c_[eu[ii], ev[ii]][ok].astype(float))
+    src, dst = np.array(src), np.array(dst)
+    if len(src) < 30: return None, 'shoreline did not match'
+    if len(src) > 400: kk = np.linspace(0, len(src) - 1, 400).astype(int); src, dst = src[kk], dst[kk]
+    # drop the bold shoreline and the filled-in islands (thick ink); keep the thin depth lines and labels
+    dh = hi < 140; bold = nd.binary_dilation(nd.binary_opening(dh, structure=np.ones((7, 7))), iterations=2)
+    # and the drawn shoreline: medium-thick ink right along where the real shoreline lands on the page
+    shore = Image.new('1', (hi.shape[1], hi.shape[0]), 0); sd = ImageDraw.Draw(shore)
+    for r in rings:
+        u, v = place(p, np.array(r)); sd.line(list(zip(u * 2, v * 2)), fill=1, width=3)
+    near = nd.distance_transform_edt(~np.array(shore, bool)) < 22
+    med = nd.binary_dilation(nd.binary_opening(dh, structure=np.ones((4, 4))), iterations=2)
+    hi[bold | (med & near)] = 255
+    # only the part of the lake this page draws: inside the page frame, away from the legend box
+    keep = np.zeros(hi.shape, bool); keep[70:hi.shape[0] - 70, 70:hi.shape[1] - 70] = True
+    # clip the real outline to the area the page covers, so the image isn't mostly empty
+    u, v = place(p, np.array([q for r in rings for q in r])); on = (u > 30) & (v > 30) & (u < Wd - 30) & (v < H - 30)
+    allp = np.array([q for r in rings for q in r])[on]
+    box = [[allp[:, 0].min(), allp[:, 1].min()], [allp[:, 0].max(), allp[:, 1].max()]]
+    clipped = [[q for q in r if box[0][0] - 500 <= q[0] <= box[1][0] + 500 and box[0][1] - 500 <= q[1] <= box[1][1] + 500] for r in rings]
+    clipped = [r for r in clipped if len(r) > 3]
+    return render(hi, clipped, src, dst, max(0.0, 1 - math.sqrt(cb) / 40), math.sqrt(cb), keep)
 
 def one(args):
     url, cache, outdir = args
@@ -309,7 +391,7 @@ def one(args):
         f, ratio = find_lake(name, acres, REGION_BOX.get(region, (-79.8, 40.5, -71.8, 45.05)), county, cache)
         if not f: f, ratio = find_by_place(name, acres, county, REGION_BOX.get(region, (-79.8, 40.5, -71.8, 45.05)), cache)
         if not f: return {'slug': slug, 'n': name, 'err': 'lake outline not found'}
-        r, err = warp(pdf, rings_of(f), os.path.join(cache, slug))
+        r, err = warp_partial(pdf, rings_of(f), os.path.join(cache, slug), PARTIAL[slug]) if slug in PARTIAL else warp(pdf, rings_of(f), os.path.join(cache, slug))
         if err: return {'slug': slug, 'n': name, 'err': err}
         ok = r['iou'] >= 0.55 and slug not in BAD_FIT
         if ok: r['img'].save(os.path.join(outdir, slug + '.webp'), 'WEBP', quality=80, method=6)
@@ -336,5 +418,9 @@ if __name__ == '__main__':
             res.append(r); print(i + 1, r.get('slug'), r.get('err') or f"iou {r['iou']} rms {r['rms']} area {r.get('area_ratio')}{'' if r['ok'] else ' REJECTED'}", flush=True)
     json.dump(res, open(os.path.join(cache, 'depth_report.json'), 'w'), indent=1)
     keep = [{'n': r['n'], 'c': r['c'], 'f': r['slug'] + '.webp', 'b': r['b'], 'src': r['src'], 'page': r['page'], 'fit': r['iou']} for r in res if r.get('ok')]
-    json.dump({'built': time.strftime('%Y-%m-%d'), 'maps': keep}, open(os.path.join(ROOT, 'data', 'depth.json'), 'w'), separators=(',', ':'))
+    # merge with maps already built for other regions
+    idx = os.path.join(ROOT, 'data', 'depth.json')
+    done = {r['slug'] for r in res}
+    old = [m for m in (json.load(open(idx))['maps'] if os.path.exists(idx) else []) if m['f'][:-5] not in done]
+    json.dump({'built': time.strftime('%Y-%m-%d'), 'maps': sorted(old + keep, key=lambda m: m['n'])}, open(idx, 'w'), separators=(',', ':'))
     print('kept', len(keep), 'of', len(urls))
