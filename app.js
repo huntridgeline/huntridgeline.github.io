@@ -224,7 +224,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 33;
+const APP_VERSION = 34;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1080,26 +1080,36 @@ map.on('click', () => { $('results').hidden = true; });
 /* ---------- sun times (calculated on the phone, works with no service) ---------- */
 // Standard solar position formulas (same approach as NOAA / SunCalc).
 function sunTimes(date, lat, lng) {
-  const rad = Math.PI / 180, day = 864e5, J1970 = 2440588, J2000 = 2451545, e = rad * 23.4397, J0 = 0.0009;
-  const noonLocal = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
-  const d = noonLocal / day - 0.5 + J1970 - J2000;
-  const lw = rad * -lng, phi = rad * lat;
-  const n = Math.round(d - J0 - lw / (2 * Math.PI));
-  const ds = J0 + lw / (2 * Math.PI) + n;
-  const M = rad * (357.5291 + 0.98560028 * ds);
-  const L = M + rad * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M)) + rad * 102.9372 + Math.PI;
-  const dec = Math.asin(Math.sin(L) * Math.sin(e));
-  const transit = a => J2000 + a + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L);
-  const Jnoon = transit(ds);
-  const toDate = j => new Date((j + 0.5 - J1970) * day);
-  const at = h => {
-    const c = (Math.sin(h * rad) - Math.sin(phi) * Math.sin(dec)) / (Math.cos(phi) * Math.cos(dec));
-    if (c < -1 || c > 1) return [null, null];
-    const w = Math.acos(c), Jset = transit(J0 + (w + lw) / (2 * Math.PI) + n);
-    return [toDate(Jnoon - (Jset - Jnoon)), toDate(Jset)];
+  const rad = Math.PI / 180, deg = 180 / Math.PI;
+  const base = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()); // calendar day, UTC midnight
+  // solve for an event: iterate twice, starting from local solar noon
+  const calc = (ms) => {
+    const jd = ms / 864e5 + 2440587.5, T = (jd - 2451545) / 36525;
+    const L0 = (280.46646 + T * (36000.76983 + T * 0.0003032)) % 360;
+    const M = 357.52911 + T * (35999.05029 - 0.0001537 * T);
+    const e = 0.016708634 - T * (0.000042037 + 0.0000001267 * T);
+    const C = Math.sin(M * rad) * (1.914602 - T * (0.004817 + 0.000014 * T)) + Math.sin(2 * M * rad) * (0.019993 - 0.000101 * T) + Math.sin(3 * M * rad) * 0.000289;
+    const omega = 125.04 - 1934.136 * T, lam = L0 + C - 0.00569 - 0.00478 * Math.sin(omega * rad);
+    const eps0 = 23 + (26 + (21.448 - T * (46.815 + T * (0.00059 - T * 0.001813))) / 60) / 60, eps = eps0 + 0.00256 * Math.cos(omega * rad);
+    const decl = Math.asin(Math.sin(eps * rad) * Math.sin(lam * rad));
+    const y = Math.tan(eps * rad / 2) ** 2;
+    const eqt = 4 * deg * (y * Math.sin(2 * L0 * rad) - 2 * e * Math.sin(M * rad) + 4 * e * y * Math.sin(M * rad) * Math.cos(2 * L0 * rad) - 0.5 * y * y * Math.sin(4 * L0 * rad) - 1.25 * e * e * Math.sin(2 * M * rad));
+    return {decl, eqt};
   };
-  const [sunrise, sunset] = at(-0.833), [dawn, dusk] = at(-6);
-  return {dawn, sunrise, noon: toDate(Jnoon), sunset, dusk};
+  const noonAt = ms => base + (720 - 4 * lng - calc(ms).eqt) * 60e3;
+  const noon = noonAt(noonAt(base + 12 * 3600e3));
+  const event = (h, rising) => {
+    let t = noon;
+    for (let k = 0; k < 3; k++) {
+      const {decl, eqt} = calc(t);
+      const c = (Math.sin(h * rad) - Math.sin(lat * rad) * Math.sin(decl)) / (Math.cos(lat * rad) * Math.cos(decl));
+      if (c < -1 || c > 1) return null;
+      const ha = Math.acos(c) * deg;
+      t = base + (720 - 4 * (lng + (rising ? ha : -ha)) - eqt) * 60e3;
+    }
+    return new Date(t);
+  };
+  return {dawn: event(-6, true), sunrise: event(-0.833, true), noon: new Date(noon), sunset: event(-0.833, false), dusk: event(-6, false)};
 }
 const tfmt = t => t ? t.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : '—';
 const dur = ms => { const m = Math.max(0, Math.round(ms / 60e3)), h = Math.floor(m / 60); return h ? `${h} h ${m % 60} min` : `${m} min`; };
