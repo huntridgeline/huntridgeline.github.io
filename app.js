@@ -224,7 +224,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 31;
+const APP_VERSION = 32;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1106,20 +1106,22 @@ const dur = ms => { const m = Math.max(0, Math.round(ms / 60e3)), h = Math.floor
 function renderSun() {
   const c = map.getCenter(), now = new Date(), t = sunTimes(now, c.lat, c.lng);
   const tm = new Date(now); tm.setDate(now.getDate() + 1); const t2 = sunTimes(tm, c.lat, c.lng);
+  // NY deer & bear: legal shooting is sunrise to sunset. "In stand by" = 30 min before sunrise.
+  const inStand = x => new Date(x.sunrise - 30 * 60e3);
   let chip, count;
-  if (now < t.sunrise) { chip = `Sunrise ${tfmt(t.sunrise)}`; count = `Sunrise in ${dur(t.sunrise - now)}`; }
-  else if (now < t.sunset) { chip = `Sunset ${tfmt(t.sunset)}`; count = `Sunset in ${dur(t.sunset - now)}`; }
-  else { chip = `Sunrise ${tfmt(t2.sunrise)}`; count = `Sun is down · sunrise tomorrow in ${dur(t2.sunrise - now)}`; }
+  if (now < t.sunrise) { chip = `In stand by ${tfmt(inStand(t))}`; count = now < inStand(t) ? `Be in your stand in ${dur(inStand(t) - now)} · shooting starts ${tfmt(t.sunrise)}` : `Shooting starts in ${dur(t.sunrise - now)}`; }
+  else if (now < t.sunset) { chip = `Last shooting light ${tfmt(t.sunset)}`; count = `Last shooting light in ${dur(t.sunset - now)}`; }
+  else { chip = `In stand by ${tfmt(inStand(t2))}`; count = `Shooting is over for today · tomorrow be in your stand by ${tfmt(inStand(t2))}`; }
   $('sunTxt').textContent = chip;
   if (panels.sun.hidden) return;
-  const after = now > t.dusk, show = after ? t2 : t;  // after dark, show tomorrow
+  const after = now > t.sunset, show = after ? t2 : t;  // after shooting hours, show tomorrow
   const len = show.sunset - show.sunrise;
   $('sunNow').innerHTML = `<p class="sbig">${esc(count)}</p><h3>${after ? 'Tomorrow' : 'Today'}</h3>
     <div class="sgrid">
-      <div><small>First light</small><b>${tfmt(show.dawn)}</b></div>
-      <div><small>Sunrise</small><b>${tfmt(show.sunrise)}</b></div>
-      <div><small>Sunset</small><b>${tfmt(show.sunset)}</b></div>
-      <div><small>Last light</small><b>${tfmt(show.dusk)}</b></div>
+      <div><small>In stand by</small><b>${tfmt(inStand(show))}</b></div>
+      <div><small>Shooting starts</small><b>${tfmt(show.sunrise)}</b></div>
+      <div><small>Last shooting light</small><b>${tfmt(show.sunset)}</b></div>
+      <div><small>Dark</small><b>${tfmt(show.dusk)}</b></div>
     </div>
     <p class="note">${dur(len)} of daylight · solar noon ${tfmt(show.noon)}</p>
     <div class="legal"><b>NY legal hunting hours</b>
@@ -1129,10 +1131,10 @@ function renderSun() {
   const rows = [];
   for (let k = 0; k < 7; k++) {
     const dd = new Date(now); dd.setDate(now.getDate() + k); const x = sunTimes(dd, c.lat, c.lng);
-    rows.push(`<tr><td>${k === 0 ? 'Today' : dd.toLocaleDateString([], {weekday: 'short', month: 'numeric', day: 'numeric'})}</td><td>${tfmt(x.dawn)}</td><td>${tfmt(x.sunrise)}</td><td>${tfmt(x.sunset)}</td><td>${tfmt(x.dusk)}</td></tr>`);
+    rows.push(`<tr><td>${k === 0 ? 'Today' : dd.toLocaleDateString([], {weekday: 'short', month: 'numeric', day: 'numeric'})}</td><td>${tfmt(inStand(x))}</td><td>${tfmt(x.sunrise)}</td><td>${tfmt(x.sunset)}</td></tr>`);
   }
-  $('sunWeek').innerHTML = `<thead><tr><th>Day</th><th>First light</th><th>Sunrise</th><th>Sunset</th><th>Last light</th></tr></thead><tbody>${rows.join('')}</tbody>`;
-  $('sunWhere').textContent = `For the map center (${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}), in your phone's time zone. First and last light = civil twilight.`;
+  $('sunWeek').innerHTML = `<thead><tr><th>Day</th><th>In stand by</th><th>Shooting starts</th><th>Last shooting light</th></tr></thead><tbody>${rows.join('')}</tbody>`;
+  $('sunWhere').textContent = `For the map center (${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}), in your phone's time zone. In stand by = 30 min before sunrise. Dark = end of civil twilight.`;
 }
 $('sunBtn').onclick = () => { openPanel('sun'); renderSun(); };
 
