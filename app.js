@@ -41,6 +41,55 @@ const iconSvg = t => `<svg viewBox="0 0 24 24" fill="none" stroke="${t.color}" s
 const view = store.get('view', {center:[-73.6, 43.2], zoom:9.5}); // Saratoga & Washington counties
 const dem = new mlcontour.DemSource({url: TERRARIUM, encoding: 'terrarium', maxzoom: 14, worker: true});
 dem.setupMaplibre(maplibregl);
+// Steepness: colour each elevation tile by slope so flat benches, saddles and steep sides stand out.
+const SLOPE_STEPS = [[6, null], [12, [255, 230, 60, 110]], [20, [255, 180, 0, 150]], [30, [255, 105, 0, 165]], [90, [215, 25, 25, 180]]];
+const slopeH = new Map();  // decoded elevation tiles, most recent last
+function heights(z, x, y) {
+  const n = 2 ** z; x = (x + n) % n; if (y < 0 || y >= n) return Promise.resolve(null);
+  const k = z + '/' + x + '/' + y;
+  if (slopeH.has(k)) { const v = slopeH.get(k); slopeH.delete(k); slopeH.set(k, v); return v; }
+  const p = fetch(TERRARIUM.replace('{z}', z).replace('{x}', x).replace('{y}', y)).then(r => r.ok ? r.blob() : null).then(async bl => {
+    if (!bl) return null;
+    const bmp = await createImageBitmap(bl), N = 256, cv = mkCanvas(N), g = cv.getContext('2d', {willReadFrequently: true});
+    g.drawImage(bmp, 0, 0); const d = g.getImageData(0, 0, N, N).data, h = new Float32Array(N * N);
+    for (let i = 0; i < N * N; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256;
+    return h;
+  }).catch(() => null);
+  slopeH.set(k, p); if (slopeH.size > 60) slopeH.delete(slopeH.keys().next().value);
+  return p;
+}
+const mkCanvas = N => typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(N, N) : Object.assign(document.createElement('canvas'), {width: N, height: N});
+maplibregl.addProtocol('slope', async (params) => {
+  const [z, x, y] = params.url.replace('slope://', '').split('/').map(Number), N = 256, P = 3, W = N + 2 * P;
+  const tiles = await Promise.all([-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => heights(z, x + dx, y + dy))));
+  const mid = tiles[4]; if (!mid) throw new Error('no elevation');
+  // padded grid: this tile plus a few pixels borrowed from its neighbours, so tile edges match
+  const H = new Float32Array(W * W);
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
+    let gi = i - P, gj = j - P, tx = 1, ty = 1;
+    if (gi < 0) { tx = 0; gi += N; } else if (gi >= N) { tx = 2; gi -= N; }
+    if (gj < 0) { ty = 0; gj += N; } else if (gj >= N) { ty = 2; gj -= N; }
+    const t = tiles[ty * 3 + tx];
+    H[j * W + i] = t ? t[gj * N + gi] : mid[Math.min(N - 1, Math.max(0, j - P)) * N + Math.min(N - 1, Math.max(0, i - P))];
+  }
+  // smooth out the small steps in the elevation data (box blur, two passes)
+  const S = new Float32Array(W * W);
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { let a = 0; for (let k = -1; k <= 1; k++) a += H[j * W + Math.min(W - 1, Math.max(0, i + k))]; S[j * W + i] = a / 3; }
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { let a = 0; for (let k = -1; k <= 1; k++) a += S[Math.min(W - 1, Math.max(0, j + k)) * W + i]; H[j * W + i] = a / 3; }
+  const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / 2 ** z)));
+  const px = 40075016.686 * Math.cos(lat) / (N * 2 ** z); // metres per pixel
+  const cv = mkCanvas(N), g = cv.getContext('2d'), out = g.createImageData(N, N), o = out.data, at = (i, j) => H[(j + P) * W + i + P];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    // Horn's method: slope from the 3×3 neighbourhood
+    const a = at(i - 1, j - 1), b = at(i, j - 1), c = at(i + 1, j - 1), d = at(i - 1, j), f = at(i + 1, j), gg = at(i - 1, j + 1), h = at(i, j + 1), ii = at(i + 1, j + 1);
+    const dx = ((c + 2 * f + ii) - (a + 2 * d + gg)) / (8 * px), dy = ((gg + 2 * h + ii) - (a + 2 * b + c)) / (8 * px);
+    const col = SLOPE_STEPS.find(st => Math.atan(Math.hypot(dx, dy)) * 57.2958 < st[0])[1];
+    if (col) { const k = (j * N + i) * 4; o[k] = col[0]; o[k + 1] = col[1]; o[k + 2] = col[2]; o[k + 3] = col[3]; }
+  }
+  g.putImageData(out, 0, 0);
+  const blob = cv.convertToBlob ? await cv.convertToBlob({type: 'image/png'}) : await new Promise(res => cv.toBlob(res, 'image/png'));
+  return {data: await blob.arrayBuffer()};
+});
 const raster = (tiles, attribution, maxzoom = 19) => ({type:'raster', tiles, tileSize:256, maxzoom, attribution});
 
 const map = new maplibregl.Map({
@@ -61,6 +110,7 @@ const map = new maplibregl.Map({
       dec: {type:'raster', tileSize:256, minzoom:7, attribution:'State land: NYS DEC', tiles:[exportUrl(NYS_DEC, 'show:2')]},
       nyscov: {type:'raster', tileSize:256, maxzoom:12, attribution:'Parcels: NYS ITS Geospatial Services', tiles:[exportUrl(NYS_PARCELS, 'show:0')]},
       terrain: {type:'raster-dem', tiles:[TERRARIUM], encoding:'terrarium', tileSize:256, maxzoom:15, attribution:'Elevation: Mapzen/AWS Terrain Tiles'},
+      slope: {type:'raster', tiles:['slope://{z}/{x}/{y}'], tileSize:256, minzoom:11, maxzoom:14},
       hill: {type:'raster-dem', tiles:[TERRARIUM], encoding:'terrarium', tileSize:256, maxzoom:15},
       contours: {type:'vector', maxzoom:15, tiles:[dem.contourProtocolUrl({
         multiplier: FT, contourLayer:'contours', elevationKey:'ele', levelKey:'level',
@@ -84,6 +134,7 @@ const map = new maplibregl.Map({
         paint:{'hillshade-exaggeration':['interpolate',['linear'],['zoom'],10,0.25,14,0.4,17,0.5], 'hillshade-shadow-color':'rgba(70,50,30,0.55)', 'hillshade-highlight-color':'rgba(255,255,255,0.25)', 'hillshade-accent-color':'rgba(60,40,20,0.3)'}},
       {id:'hill', type:'hillshade', source:'hill', layout:{visibility:'none'},
         paint:{'hillshade-exaggeration':0.6, 'hillshade-shadow-color':'#1b1b1b', 'hillshade-highlight-color':'#ffffff'}},
+      {id:'slope', type:'raster', source:'slope', minzoom:11, layout:{visibility:'none'}, paint:{'raster-opacity':0.75, 'raster-resampling':'linear'}},
       {id:'padus', type:'raster', source:'padus', paint:{'raster-opacity':0.55}},
       {id:'dec', type:'raster', source:'dec', paint:{'raster-opacity':0.6}},
       {id:'wmu', type:'raster', source:'wmu', layout:{visibility:'none'}, paint:{'raster-opacity':0.9}},
@@ -138,13 +189,14 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 
 /* ---------- layer toggles ---------- */
 const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, scent:true, ex:1.5}, store.get('prefs', {}));
+const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, scent:true, ex:1.5}, store.get('prefs', {}));
 function applyLayers() {
-  const base = offline ? 'usgs' : prefs.base;  // with no service, use the imagery saved for offline
-  vis('usgs', base === 'usgs'); vis('sat', base === 'hybrid' || base === 'satellite'); vis('topo', base === 'topo'); vis('topoEsri', base === 'topo'); vis('topo-shade', base === 'topo' && !prefs.hill);
+  const base = offline ? (prefs.base === 'topo' ? 'topo' : 'usgs') : prefs.base;  // with no service, use what offline areas saved
+  vis('usgs', base === 'usgs' || (offline && base === 'topo'));  // saved imagery shows where no topo was saved
+  vis('sat', base === 'hybrid' || base === 'satellite'); vis('topo', base === 'topo'); vis('topoEsri', base === 'topo'); vis('topo-shade', base === 'topo' && !prefs.hill);
   vis('roads', base === 'hybrid'); vis('places', base === 'hybrid');
   vis('padus', prefs.pub); vis('dec', prefs.dec); vis('wmu', prefs.wmu); vis('nyscov', prefs.cov); vis('hill', prefs.hill);
-  vis('contour-line', prefs.con); vis('contour-label', prefs.con);
+  vis('slope', prefs.slope); vis('contour-line', prefs.con); vis('contour-label', prefs.con);
   vis('topo-con', base === 'topo' && !prefs.con); vis('topo-con-label', base === 'topo' && !prefs.con);
   ['arc-fill','arc-line','rg-fill','rg-line', ...COUNTY_SERVICES.map((c, i) => 'cty' + i)].forEach(l => vis(l, prefs.par));
   const pc = base === 'topo' ? '#f07800' : '#ffd23f';  // deeper orange stands out on the light topo
@@ -173,6 +225,8 @@ $('ovParcels').onchange = e => setLines(e.target.checked);
 $('btnLines').onclick = () => setLines(!prefs.par);
 $('btnLines').setAttribute('aria-pressed', prefs.par);
 $('ovHill').onchange = e => { prefs.hill = e.target.checked; applyLayers(); };
+$('ovSlope').checked = prefs.slope;
+$('ovSlope').onchange = e => { prefs.slope = e.target.checked; applyLayers(); if (prefs.slope && map.getZoom() < 12) toast('Zoom in to see steepness'); };
 $('ovContour').onchange = e => { prefs.con = e.target.checked; applyLayers(); };
 $('exag').oninput = e => { prefs.ex = +e.target.value; $('exOut').textContent = prefs.ex.toFixed(1) + '×'; applyLayers(); };
 
@@ -238,7 +292,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 35;
+const APP_VERSION = 36;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1285,8 +1339,8 @@ renderSun();
 
 /* ---------- offline areas ---------- */
 // Each saved area is its own cache ("ridgeline-off-<id>"); sw.js serves map tiles from these caches with no service.
-const OFF_ZOOM = {img: [10, 16], dem: [10, 15], dec: [11, 15]};
-const MAX_TILES = 9000;
+const OFF_ZOOM = {img: [10, 16], dem: [10, 15], dec: [11, 15], topo: [10, 16]};
+const MAX_TILES = 15000;
 let savedParcels = [];
 let offAreas = store.get('offAreas', []);
 const MERC = 20037508.342789244;
@@ -1309,13 +1363,14 @@ function viewArea() {
 function offPlan(b) {
   const urls = [];
   for (const [z, x, y] of tilesIn(b, OFF_ZOOM.img)) urls.push(fill(USGS_IMG, z, x, y));
+  for (const [z, x, y] of tilesIn(b, OFF_ZOOM.topo)) urls.push(fill(USGS_TOPO, z, x, y));
   for (const [z, x, y] of tilesIn(b, OFF_ZOOM.dem)) urls.push(fill(TERRARIUM, z, x, y));
   for (const [z, x, y] of tilesIn(b, OFF_ZOOM.dec)) urls.push(exportUrl(NYS_DEC, 'show:2').replace('{bbox-epsg-3857}', bbox3857(z, x, y)));
   urls.push('https://demotiles.maplibre.org/font/Open%20Sans%20Semibold/0-255.pbf');
   return urls;
 }
 function estimate() {
-  const b = viewArea(), n = countTiles(b, OFF_ZOOM.img) + countTiles(b, OFF_ZOOM.dem) + countTiles(b, OFF_ZOOM.dec);
+  const b = viewArea(), n = countTiles(b, OFF_ZOOM.img) + countTiles(b, OFF_ZOOM.topo) + countTiles(b, OFF_ZOOM.dem) + countTiles(b, OFF_ZOOM.dec);
   const miles = ((b.e - b.w) * 69 * Math.cos((b.n + b.s) / 2 * Math.PI / 180)) * ((b.n - b.s) * 69);
   return {b, n, miles, bytes: n * 28000};
 }

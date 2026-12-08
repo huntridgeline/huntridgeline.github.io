@@ -61,6 +61,9 @@ h3{margin:18px 0 8px;font-size:13px;color:var(--mute);font-weight:600}
 .sw.cov{background:rgba(120,160,255,.4);border:2px solid #7aa0ff}
 .sw.par{border:2px solid var(--par)}
 .sw.hil{background:linear-gradient(135deg,#eee,#333)}
+.sw.slp{background:linear-gradient(90deg,#ffe63c,#ffb400,#ff6900,#d71919)}
+.slopekey{display:flex;gap:3px;margin:-2px 0 8px 30px;font-size:11px}
+.slopekey span{flex:1;text-align:center;padding:2px 0;border-radius:4px;color:#222}
 .sw.con{background:repeating-linear-gradient(180deg,transparent 0 3px,#c9a46a 3px 4px)}
 .slider{display:block;margin-top:10px;font-size:15px}
 .slider output{float:right;color:var(--orange);font-weight:700}

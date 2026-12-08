@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ridgeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=35">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=35">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=36">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=36">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ridgeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=35">
+<link rel="stylesheet" href="style.css?v=36">
 </head>
 <body>
 <div id="map"></div>
@@ -81,6 +81,8 @@
   <label class="row"><input type="checkbox" id="ovCov"><span class="sw cov"></span>NY counties with owner data</label>
   <label class="row"><input type="checkbox" id="ovScent" checked><span class="sw sc"></span>Scent cones from stands (wind)</label>
   <label class="row"><input type="checkbox" id="ovHill"><span class="sw hil"></span>Hillshade (see ridges &amp; draws)</label>
+  <label class="row"><input type="checkbox" id="ovSlope"><span class="sw slp"></span>Steepness (find benches &amp; saddles)</label>
+  <div class="slopekey"><span style="background:#fff">flat</span><span style="background:#ffe63c">6–12°</span><span style="background:#ffb400">12–20°</span><span style="background:#ff6900;color:#fff">20–30°</span><span style="background:#d71919;color:#fff">30°+</span></div>
   <label class="row"><input type="checkbox" id="ovContour"><span class="sw con"></span>Contour lines (topo)</label>
   <label class="slider">3D exaggeration <output id="exOut">1.5×</output>
     <input type="range" id="exag" min="1" max="3" step="0.1" value="1.5"></label>
@@ -212,6 +214,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=35"></script>
+<script src="app.js?v=36"></script>
 </body>
 </html>
