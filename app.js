@@ -5,6 +5,7 @@ const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
 const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const PADUS = 'https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_PADUS_01/MapServer';
 const FT = 3.28084;
+const USGS_TOPO = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}';
 const USGS_IMG = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
 let offline = !navigator.onLine;
 // New York State: free tax parcels (counties that allow public sharing) and DEC state lands
@@ -38,7 +39,7 @@ const iconSvg = t => `<svg viewBox="0 0 24 24" fill="none" stroke="${t.color}" s
 
 /* ---------- map ---------- */
 const view = store.get('view', {center:[-73.6, 43.2], zoom:9.5}); // Saratoga & Washington counties
-const dem = new mlcontour.DemSource({url: TERRARIUM, encoding: 'terrarium', maxzoom: 13, worker: true});
+const dem = new mlcontour.DemSource({url: TERRARIUM, encoding: 'terrarium', maxzoom: 14, worker: true});
 dem.setupMaplibre(maplibregl);
 const raster = (tiles, attribution, maxzoom = 19) => ({type:'raster', tiles, tileSize:256, maxzoom, attribution});
 
@@ -50,7 +51,8 @@ const map = new maplibregl.Map({
     sources: {
       usgs: raster([USGS_IMG], 'Imagery: USGS The National Map', 16),
       sat: raster([ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}'], 'Imagery © Esri, Maxar, Earthstar Geographics'),
-      topo: raster([ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}'], 'Topo © Esri, USGS'),
+      topo: raster([USGS_TOPO], 'Topo: USGS The National Map', 16),
+      topoEsri: raster([ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}'], 'Topo © Esri, USGS'),
       places: raster([ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'], ''),
       roads: raster([ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'], ''),
       padus: {type:'raster', tileSize:256, minzoom:6, attribution:'Public land: USGS PAD-US',
@@ -76,7 +78,10 @@ const map = new maplibregl.Map({
     layers: [
       {id:'usgs', type:'raster', source:'usgs', layout:{visibility:'none'}},
       {id:'sat', type:'raster', source:'sat'},
-      {id:'topo', type:'raster', source:'topo', layout:{visibility:'none'}},
+      {id:'topoEsri', type:'raster', source:'topoEsri', layout:{visibility:'none'}}, // shows through if a USGS tile fails
+      {id:'topo', type:'raster', source:'topo', layout:{visibility:'none'}, paint:{'raster-contrast':0.08, 'raster-saturation':0.15, 'raster-resampling':'linear'}},
+      {id:'topo-shade', type:'hillshade', source:'hill', layout:{visibility:'none'},
+        paint:{'hillshade-exaggeration':['interpolate',['linear'],['zoom'],10,0.25,14,0.4,17,0.5], 'hillshade-shadow-color':'rgba(70,50,30,0.55)', 'hillshade-highlight-color':'rgba(255,255,255,0.25)', 'hillshade-accent-color':'rgba(60,40,20,0.3)'}},
       {id:'hill', type:'hillshade', source:'hill', layout:{visibility:'none'},
         paint:{'hillshade-exaggeration':0.6, 'hillshade-shadow-color':'#1b1b1b', 'hillshade-highlight-color':'#ffffff'}},
       {id:'padus', type:'raster', source:'padus', paint:{'raster-opacity':0.55}},
@@ -88,6 +93,12 @@ const map = new maplibregl.Map({
       {id:'contour-label', type:'symbol', source:'contours', 'source-layer':'contours', filter:['>',['get','level'],0],
         layout:{visibility:'none', 'symbol-placement':'line', 'text-size':11, 'text-field':['concat',['number-format',['get','ele'],{}],"'"], 'text-font':['Open Sans Semibold']},
         paint:{'text-color':'#fff3d6', 'text-halo-color':'#3a2a10', 'text-halo-width':1.2}},
+      // topo up close: the USGS map stops at zoom 16, so draw sharp contours from the elevation data
+      {id:'topo-con', type:'line', source:'contours', 'source-layer':'contours', minzoom:16.2, layout:{visibility:'none', 'line-join':'round'},
+        paint:{'line-color':'#a5683a', 'line-opacity':['interpolate',['linear'],['zoom'],16.2,0,16.8,0.9], 'line-width':['match',['get','level'],1,1.8,0.8]}},
+      {id:'topo-con-label', type:'symbol', source:'contours', 'source-layer':'contours', minzoom:16.5, filter:['>',['get','level'],0],
+        layout:{visibility:'none', 'symbol-placement':'line', 'text-size':12, 'text-field':['concat',['number-format',['get','ele'],{}],"'"], 'text-font':['Open Sans Semibold']},
+        paint:{'text-color':'#7a4520', 'text-halo-color':'rgba(255,255,255,0.9)', 'text-halo-width':1.5}},
       {id:'roads', type:'raster', source:'roads'},
       {id:'places', type:'raster', source:'places'},
       {id:'arc-fill', type:'fill', source:'arcParcels', paint:{'fill-color':'#ffd23f', 'fill-opacity':0.04}},
@@ -130,11 +141,14 @@ const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibilit
 const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, scent:true, ex:1.5}, store.get('prefs', {}));
 function applyLayers() {
   const base = offline ? 'usgs' : prefs.base;  // with no service, use the imagery saved for offline
-  vis('usgs', base === 'usgs'); vis('sat', base === 'hybrid' || base === 'satellite'); vis('topo', base === 'topo');
+  vis('usgs', base === 'usgs'); vis('sat', base === 'hybrid' || base === 'satellite'); vis('topo', base === 'topo'); vis('topoEsri', base === 'topo'); vis('topo-shade', base === 'topo' && !prefs.hill);
   vis('roads', base === 'hybrid'); vis('places', base === 'hybrid');
   vis('padus', prefs.pub); vis('dec', prefs.dec); vis('wmu', prefs.wmu); vis('nyscov', prefs.cov); vis('hill', prefs.hill);
   vis('contour-line', prefs.con); vis('contour-label', prefs.con);
+  vis('topo-con', base === 'topo' && !prefs.con); vis('topo-con-label', base === 'topo' && !prefs.con);
   ['arc-fill','arc-line','rg-fill','rg-line', ...COUNTY_SERVICES.map((c, i) => 'cty' + i)].forEach(l => vis(l, prefs.par));
+  const pc = base === 'topo' ? '#f07800' : '#ffd23f';  // deeper orange stands out on the light topo
+  ['arc-line','rg-line'].forEach(l => map.getLayer(l) && map.setPaintProperty(l, 'line-color', pc));
   if (map.getTerrain()) map.setTerrain({source:'terrain', exaggeration: prefs.ex});
   store.set('prefs', prefs);
 }
@@ -211,7 +225,7 @@ function setupParcels() {
     map.addSource('regrid', {type:'vector', minzoom:10, maxzoom:21, attribution:'Parcels © Regrid',
       tiles:[`https://tiles.regrid.com/api/v1/parcels/{z}/{x}/{y}.mvt?token=${encodeURIComponent(pcfg.token)}`]});
     map.addLayer({id:'rg-fill', type:'fill', source:'regrid', 'source-layer':'parcels', paint:{'fill-color':'#ffd23f', 'fill-opacity':0.04}}, 'hi-fill');
-    map.addLayer({id:'rg-line', type:'line', source:'regrid', 'source-layer':'parcels', paint:{'line-color':'#ffd23f', 'line-width':['interpolate',['linear'],['zoom'],12,0.5,17,2]}}, 'hi-fill');
+    map.addLayer({id:'rg-line', type:'line', source:'regrid', 'source-layer':'parcels', paint:{'line-color': prefs.base === 'topo' && !offline ? '#f07800' : '#ffd23f', 'line-width':['interpolate',['linear'],['zoom'],12,0.5,17,2]}}, 'hi-fill');
   }
   applyLayers(); loadArcParcels();
 }
@@ -224,7 +238,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 34;
+const APP_VERSION = 35;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
