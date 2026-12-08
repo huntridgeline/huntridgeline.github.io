@@ -299,6 +299,21 @@ def render(hi, rings, src, dst, sc, rms, keep=None):
 
 # Lakes DEC splits over several pages: the lake runs off the page, so its outline never closes.
 # Fit those by the printed scale (feet on the scale bar, read by eye) and by sliding the real shoreline over the drawing.
+# lakes whose DEC drawing includes water NHD files under a river (e.g. Saratoga Lake's north neck is "Fish Creek"):
+# add the river-area polygon (NHD layer 9, StreamRiver) next to the lake, out to `reach` degrees from the shore, east of `west`
+EXTEND = {'saratoga-lake-region-5': dict(reach=0.012, west=-73.735)}
+def extend_lake(f, how):
+    from shapely.geometry import shape, mapping, box
+    from shapely.ops import unary_union
+    lake = shape(f['geometry']); x0, y0, x1, y1 = lake.bounds; r = how['reach']
+    q = urllib.parse.urlencode({'geometry': f'{x0 - r},{y0 - r},{x1 + r},{y1 + r}', 'geometryType': 'esriGeometryEnvelope', 'inSR': 4326, 'spatialRel': 'esriSpatialRelIntersects',
+        'where': 'ftype=460', 'outFields': 'ftype', 'outSR': 4326, 'geometryPrecision': 6, 'f': 'geojson'})
+    clip = lake.buffer(r).intersection(box(how.get('west', -180), -90, 180, 90))
+    add = [shape(a['geometry']).intersection(clip) for a in json.loads(get(NHD.replace('/12/', '/9/') + q)).get('features', []) if shape(a['geometry']).distance(lake) < 1e-4]
+    u = unary_union([lake] + [a for a in add if not a.is_empty]).buffer(0)
+    if u.geom_type == 'MultiPolygon': u = max(u.geoms, key=lambda g: g.area)
+    return dict(f, geometry=mapping(u))
+
 PARTIAL = {'lake-george-north-region-5': 9275, 'lake-george-south-region-5': 8800}
 def warp_partial(pdf, rings, work, ft):
     subprocess.run(['pdftoppm', '-r', '100', '-gray', '-png', '-singlefile', pdf, work + '_g'], check=True)
@@ -391,6 +406,7 @@ def one(args):
         f, ratio = find_lake(name, acres, REGION_BOX.get(region, (-79.8, 40.5, -71.8, 45.05)), county, cache)
         if not f: f, ratio = find_by_place(name, acres, county, REGION_BOX.get(region, (-79.8, 40.5, -71.8, 45.05)), cache)
         if not f: return {'slug': slug, 'n': name, 'err': 'lake outline not found'}
+        if slug in EXTEND: f = extend_lake(f, EXTEND[slug])
         r, err = warp_partial(pdf, rings_of(f), os.path.join(cache, slug), PARTIAL[slug]) if slug in PARTIAL else warp(pdf, rings_of(f), os.path.join(cache, slug))
         if err: return {'slug': slug, 'n': name, 'err': err}
         ok = r['iou'] >= 0.55 and slug not in BAD_FIT

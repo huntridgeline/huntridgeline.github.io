@@ -225,9 +225,12 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 /* ---------- layer toggles ---------- */
 const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
 let mode = store.get('mode', 'hunt') === 'fish' ? 'fish' : 'hunt';   // Hunt or Fish
-const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, depth:true, facc:true, fpts:true, gauges:true, waters:true, ice:true, scent:true, ex:1.5}, store.get('prefs', {}));
+const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, depth:true, fbase:'topo', facc:true, fpts:true, gauges:true, waters:true, ice:true, scent:true, ex:1.5}, store.get('prefs', {}));
+// Hunt and Fish each remember their own base map; fish starts on Topo, where the lake depth charts show
+const curBase = () => mode === 'fish' ? prefs.fbase : prefs.base;
+const syncBaseRadio = () => { const r = document.querySelector(`input[name=base][value=${curBase()}]`); if (r) r.checked = true; };
 function applyLayers() {
-  const base = offline ? (prefs.base === 'topo' ? 'topo' : 'usgs') : prefs.base;  // with no service, use what offline areas saved
+  const base = offline ? (curBase() === 'topo' ? 'topo' : 'usgs') : curBase();  // with no service, use what offline areas saved
   vis('usgs', base === 'usgs' || (offline && base === 'topo'));  // saved imagery shows where no topo was saved
   vis('sat', base === 'hybrid' || base === 'satellite'); vis('topo', base === 'topo'); vis('topoEsri', base === 'topo'); vis('topo-shade', base === 'topo' && !prefs.hill);
   vis('roads', base === 'hybrid'); vis('places', base === 'hybrid');
@@ -245,10 +248,10 @@ function applyLayers() {
   if (map.getTerrain()) map.setTerrain({source:'terrain', exaggeration: prefs.ex});
   store.set('prefs', prefs);
 }
-document.querySelector(`input[name=base][value=${prefs.base}]`).checked = true;
+syncBaseRadio();
 $('ovPublic').checked = prefs.pub; $('ovParcels').checked = prefs.par; $('ovHill').checked = prefs.hill; $('ovContour').checked = prefs.con;
 $('exag').value = prefs.ex; $('exOut').textContent = prefs.ex + '×';
-document.querySelectorAll('input[name=base]').forEach(r => r.onchange = () => { prefs.base = r.value; applyLayers(); });
+document.querySelectorAll('input[name=base]').forEach(r => r.onchange = () => { prefs[mode === 'fish' ? 'fbase' : 'base'] = r.value; applyLayers(); });
 $('ovPublic').onchange = e => { prefs.pub = e.target.checked; applyLayers(); };
 $('ovScent').checked = prefs.scent;
 $('ovScent').onchange = e => { prefs.scent = e.target.checked; store.set('prefs', prefs); updateCones(); };
@@ -320,7 +323,7 @@ function setupParcels() {
     map.addSource('regrid', {type:'vector', minzoom:10, maxzoom:21, attribution:'Parcels © Regrid',
       tiles:[`https://tiles.regrid.com/api/v1/parcels/{z}/{x}/{y}.mvt?token=${encodeURIComponent(pcfg.token)}`]});
     map.addLayer({id:'rg-fill', type:'fill', source:'regrid', 'source-layer':'parcels', paint:{'fill-color':'#ffd23f', 'fill-opacity':0.04}}, 'hi-fill');
-    map.addLayer({id:'rg-line', type:'line', source:'regrid', 'source-layer':'parcels', paint:{'line-color': prefs.base === 'topo' && !offline ? '#f07800' : '#ffd23f', 'line-width':['interpolate',['linear'],['zoom'],12,0.5,17,2]}}, 'hi-fill');
+    map.addLayer({id:'rg-line', type:'line', source:'regrid', 'source-layer':'parcels', paint:{'line-color': curBase() === 'topo' && !offline ? '#f07800' : '#ffd23f', 'line-width':['interpolate',['linear'],['zoom'],12,0.5,17,2]}}, 'hi-fill');
   }
   applyLayers(); loadArcParcels();
 }
@@ -333,7 +336,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 43;
+const APP_VERSION = 44;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -2407,7 +2410,7 @@ const bCenter = d => ({lng: (d.b[0] + d.b[2]) / 2, lat: (d.b[1] + d.b[3]) / 2});
 function syncDepth() {
   if (!map.style || !map.style._loaded) return;
   const want = new Set();
-  if (mode === 'fish' && prefs.depth && map.getZoom() >= 10) {
+  if (mode === 'fish' && prefs.depth && curBase() === 'topo' && map.getZoom() >= 10) {
     if (!depthIdx) { loadDepth(); return; }
     const b = map.getBounds(), c = map.getCenter();
     depthIdx.filter(d => d.b[0] < b.getEast() && d.b[2] > b.getWest() && d.b[1] < b.getNorth() && d.b[3] > b.getSouth())
@@ -2419,7 +2422,7 @@ function syncDepth() {
     if (!want.has(d.f) || depthShown.has(d.f)) continue;
     const id = 'dm-' + d.f, [w, s, e, n] = d.b;
     map.addSource(id, {type: 'image', url: depthUrl(d), coordinates: [[w, n], [e, n], [e, s], [w, s]]});
-    map.addLayer({id, type: 'raster', source: id, paint: {'raster-opacity': 0.92, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}}, before);
+    map.addLayer({id, type: 'raster', source: id, paint: {'raster-opacity': 0.9, 'raster-brightness-max': 0.12, 'raster-fade-duration': 0, 'raster-resampling': 'linear'}}, before);  // white lines drawn dark on the topo
     depthShown.add(d.f);
   }
 }
@@ -2429,13 +2432,13 @@ const depthFor = w => depthIdx?.find(d => wnorm(d.n) === wnorm(w.n) && inB(w, d,
 function depthNote(w) {
   if (!depthIdx) { const p = loadDepth(); if (p) p.then(() => { const s = $('depthSlot'); if (s && depthFor(w)) { s.outerHTML = depthNote(w); wireDepth(w); } }); return '<div id="depthSlot"></div>'; }
   const d = depthFor(w); if (!d) return '';
-  return `<div class="scard"><b>📏 Depth map on the map</b><span>DEC’s depth contours for ${esc(d.n)}, fitted to the real shoreline. Zoom in on the lake to see the lines and depths.</span>
+  return `<div class="scard"><b>📏 Depth map on the map</b><span>DEC’s depth contours for ${esc(d.n)}, fitted to the real shoreline. Shows on the Topo map; zoom in on the lake to see the lines and depths.</span>
     <small>Hand-drawn by DEC, so lines can be off by a boat length or more. For finding fish, not for navigation.</small>
     <div class="btnrow"><button type="button" id="depthGo">Show depth map</button><a class="linkbtn" href="${esc(d.src)}" target="_blank" rel="noopener">DEC original (PDF) ↗</a></div></div>`;
 }
 function wireDepth(w) {
   const d = depthFor(w), b = $('depthGo'); if (!d || !b) return;
-  b.onclick = () => { $('info').hidden = true; if (!prefs.depth) { prefs.depth = true; $('ovDepth').checked = true; applyLayers(); } map.fitBounds([[d.b[0], d.b[1]], [d.b[2], d.b[3]]], {padding: 30, maxZoom: 15}); };
+  b.onclick = () => { $('info').hidden = true; if (!prefs.depth || prefs.fbase !== 'topo') { prefs.depth = true; prefs.fbase = 'topo'; $('ovDepth').checked = true; syncBaseRadio(); applyLayers(); } map.fitBounds([[d.b[0], d.b[1]], [d.b[2], d.b[3]]], {padding: 30, maxZoom: 15}); };
 }
 map.on('moveend', syncDepth);
 $('ovDepth').checked = prefs.depth; $('ovDepth').onchange = e => { prefs.depth = e.target.checked; applyLayers(); };
@@ -2445,6 +2448,7 @@ function setMode(m, quiet) {
   $('results').hidden = true;
   mode = m === 'fish' ? 'fish' : 'hunt'; store.set('mode', mode);
   if (mode === 'fish') setTimeout(loadDepth);
+  syncBaseRadio();
   document.body.classList.toggle('fish', mode === 'fish');
   document.querySelectorAll('#modeSw button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   if (panels.season && mode === 'fish') panels.season.hidden = true;
