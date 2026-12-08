@@ -224,7 +224,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -743,7 +743,7 @@ function planSessions() {
     const s = sunTimes(day, c.lat, c.lng); if (!s.sunrise || !s.sunset) continue;
     const word = d ? 'Tomorrow' : 'This';
     out.push({id: `${d}m`, label: `${word} morning`, from: +s.sunrise - 30 * 60e3, to: +s.sunrise + 3 * 3600e3});
-    out.push({id: `${d}e`, label: d ? 'Tomorrow evening' : 'This evening', from: +s.sunset - 3 * 3600e3, to: +s.sunset});
+    out.push({id: `${d}e`, label: d ? 'Tomorrow evening' : 'This evening', from: +s.sunset - 3 * 3600e3 + 30 * 60e3, to: +s.sunset + 30 * 60e3});
   }
   return out.filter(x => x.to > now).slice(0, 3);
 }
@@ -1106,35 +1106,36 @@ const dur = ms => { const m = Math.max(0, Math.round(ms / 60e3)), h = Math.floor
 function renderSun() {
   const c = map.getCenter(), now = new Date(), t = sunTimes(now, c.lat, c.lng);
   const tm = new Date(now); tm.setDate(now.getDate() + 1); const t2 = sunTimes(tm, c.lat, c.lng);
-  // NY deer & bear: legal shooting is sunrise to sunset. "In stand by" = 30 min before sunrise.
-  const inStand = x => new Date(x.sunrise - 30 * 60e3);
+  // NY deer & bear (since 2021): 30 min before sunrise to 30 min after sunset.
+  const first = x => new Date(x.sunrise - 30 * 60e3), last = x => new Date(+x.sunset + 30 * 60e3);
   let chip, count;
-  if (now < t.sunrise) { chip = `In stand by ${tfmt(inStand(t))}`; count = now < inStand(t) ? `Be in your stand in ${dur(inStand(t) - now)} · shooting starts ${tfmt(t.sunrise)}` : `Shooting starts in ${dur(t.sunrise - now)}`; }
-  else if (now < t.sunset) { chip = `Last shooting light ${tfmt(t.sunset)}`; count = `Last shooting light in ${dur(t.sunset - now)}`; }
-  else { chip = `In stand by ${tfmt(inStand(t2))}`; count = `Shooting is over for today · tomorrow be in your stand by ${tfmt(inStand(t2))}`; }
+  if (now < first(t)) { chip = `Shooting light ${tfmt(first(t))}`; count = `Shooting light in ${dur(first(t) - now)}`; }
+  else if (now < last(t)) { chip = `Last shooting light ${tfmt(last(t))}`; count = `Legal to shoot now · last shooting light in ${dur(last(t) - now)}`; }
+  else { chip = `Shooting light ${tfmt(first(t2))}`; count = `Shooting is over for today · tomorrow starts at ${tfmt(first(t2))}`; }
   $('sunTxt').textContent = chip;
   if (panels.sun.hidden) return;
-  const after = now > t.sunset, show = after ? t2 : t;  // after shooting hours, show tomorrow
+  const after = now > last(t), show = after ? t2 : t;  // after shooting hours, show tomorrow
   const len = show.sunset - show.sunrise;
   $('sunNow').innerHTML = `<p class="sbig">${esc(count)}</p><h3>${after ? 'Tomorrow' : 'Today'}</h3>
     <div class="sgrid">
-      <div><small>In stand by</small><b>${tfmt(inStand(show))}</b></div>
-      <div><small>Shooting starts</small><b>${tfmt(show.sunrise)}</b></div>
-      <div><small>Last shooting light</small><b>${tfmt(show.sunset)}</b></div>
-      <div><small>Dark</small><b>${tfmt(show.dusk)}</b></div>
+      <div><small>Shooting light</small><b>${tfmt(first(show))}</b></div>
+      <div><small>Sunrise</small><b>${tfmt(show.sunrise)}</b></div>
+      <div><small>Sunset</small><b>${tfmt(show.sunset)}</b></div>
+      <div><small>Last shooting light</small><b>${tfmt(last(show))}</b></div>
     </div>
     <p class="note">${dur(len)} of daylight · solar noon ${tfmt(show.noon)}</p>
     <div class="legal"><b>NY legal hunting hours</b>
-      <span>Deer &amp; bear: sunrise to sunset (${tfmt(show.sunrise)} – ${tfmt(show.sunset)})</span>
-      <span>Waterfowl: 30 min before sunrise to sunset (${tfmt(new Date(show.sunrise - 18e5))} – ${tfmt(show.sunset)})</span>
+      <span>Deer &amp; bear: 30 min before sunrise to 30 min after sunset (${tfmt(first(show))} – ${tfmt(last(show))})</span>
+      <span>Waterfowl: 30 min before sunrise to sunset (${tfmt(first(show))} – ${tfmt(show.sunset)})</span>
+      <span>Fall turkey &amp; most small game: sunrise to sunset</span>
       <small>Check the current DEC hunting guide; rules can differ by season and species.</small></div>`;
   const rows = [];
   for (let k = 0; k < 7; k++) {
     const dd = new Date(now); dd.setDate(now.getDate() + k); const x = sunTimes(dd, c.lat, c.lng);
-    rows.push(`<tr><td>${k === 0 ? 'Today' : dd.toLocaleDateString([], {weekday: 'short', month: 'numeric', day: 'numeric'})}</td><td>${tfmt(inStand(x))}</td><td>${tfmt(x.sunrise)}</td><td>${tfmt(x.sunset)}</td></tr>`);
+    rows.push(`<tr><td>${k === 0 ? 'Today' : dd.toLocaleDateString([], {weekday: 'short', month: 'numeric', day: 'numeric'})}</td><td>${tfmt(first(x))}</td><td>${tfmt(x.sunrise)}</td><td>${tfmt(x.sunset)}</td><td>${tfmt(last(x))}</td></tr>`);
   }
-  $('sunWeek').innerHTML = `<thead><tr><th>Day</th><th>In stand by</th><th>Shooting starts</th><th>Last shooting light</th></tr></thead><tbody>${rows.join('')}</tbody>`;
-  $('sunWhere').textContent = `For the map center (${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}), in your phone's time zone. In stand by = 30 min before sunrise. Dark = end of civil twilight.`;
+  $('sunWeek').innerHTML = `<thead><tr><th>Day</th><th>Shooting light</th><th>Sunrise</th><th>Sunset</th><th>Last shooting light</th></tr></thead><tbody>${rows.join('')}</tbody>`;
+  $('sunWhere').textContent = `For the map center (${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}), in your phone's time zone. Deer & bear shooting hours: 30 min before sunrise to 30 min after sunset.`;
 }
 $('sunBtn').onclick = () => { openPanel('sun'); renderSun(); };
 
@@ -1201,7 +1202,7 @@ function renderSeasons() {
   const badge = s => s.start <= now ? '<span class="sbadge open">Open</span>' : `<span class="sbadge${daysTo(s.start) <= 14 ? ' soon' : ''}">in ${daysTo(s.start)} d</span>`;
   $('seasonList').innerHTML = `<h3>Coming up</h3><ul class="seasonlist">${list.map(s => `<li><span class="sinfo"><b>${ICON[s.kind]} ${esc(s.name)}${s.expected ? '<span class="exp">expected</span>' : ''}</b>
     <small>${sdate(s.start)} – ${sdate(s.end, s.start.getFullYear() !== s.end.getFullYear())}${s.start.getFullYear() !== now.getFullYear() && s.start.getFullYear() === s.end.getFullYear() ? ', ' + s.start.getFullYear() : ''} · ${esc(s.note)}</small></span>${badge(s)}</li>`).join('')}</ul>
-    <p class="note">Deer & bear: legal hours are sunrise to sunset (see the Sun button for today's times).</p>`;
+    <p class="note">Deer & bear: legal hours are 30 min before sunrise to 30 min after sunset (see the shooting-hours button for today's times).</p>`;
 }
 // bottom-left chips (season, sun, wind) can be tucked away with the arrow button
 function setChips(show) {
