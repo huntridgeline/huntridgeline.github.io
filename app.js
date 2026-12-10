@@ -346,7 +346,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 59;
+const APP_VERSION = 60;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -706,7 +706,14 @@ const PERM = {
 let perms = store.get('perms', []);
 const parcelIdOf = p => pick(p, /^print_?key$/i, /swis_?sbl/i, /^parcelnumb$/i, /parcel_?id/i, /^pin$/i, /apn/i, /sbl/i);
 const permKey = (p, geom) => { const id = parcelIdOf(p); if (id) return (pick(p, /^swis$/i) || '') + '|' + id; const pt = firstPt({geometry: geom}); return pt ? 'pt|' + pt.map(n => (+n).toFixed(5)).join(',') : ''; };
-const permFor = (p, geom) => { const k = permKey(p, geom); return k ? perms.find(x => x.key === k) : null; };
+const bboxHitG = (a, b) => { if (!a || !b) return false; const [[aw, as], [ae, an]] = bboxOf(a), [[bw, bs], [be, bn]] = bboxOf(b); return aw < be && ae > bw && as < bn && an > bs; };
+// same parcel: same key, or (if a source labels it a little differently) same parcel ID at the same spot
+const permFor = (p, geom) => {
+  const k = permKey(p, geom); if (!k) return null;
+  const hit = perms.find(x => x.key === k); if (hit) return hit;
+  const id = String(parcelIdOf(p) || '').replace(/\s/g, '');
+  return id ? perms.find(x => String(x.parcelId || '').replace(/\s/g, '') === id && bboxHitG(x.geom, geom)) || null : null;
+};
 const isoToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const permDays = d => Math.round((new Date(d + 'T12:00') - new Date(isoToday() + 'T12:00')) / 864e5);
 const permState = pm => pm.status === 'granted' && pm.expires && pm.expires < isoToday() ? 'expired' : pm.status;
@@ -845,7 +852,7 @@ async function identify(e) {
         const q = new URLSearchParams({geometry:`${ll.lng},${ll.lat}`, geometryType:'esriGeometryPoint', sr:'4326', layers:'all:' + c.layer, tolerance:'1',
           mapExtent:[bb.getWest(), bb.getSouth(), bb.getEast(), bb.getNorth()].join(','), imageDisplay:`${cv.clientWidth},${cv.clientHeight},96`, returnGeometry:'true', f:'json'});
         const r = ((await (await fetch(`${c.url}/identify?${q}`)).json()).results || [])[0];
-        if (r) { parcel = {props: r.attributes || {}, geom: esriToGeo(r.geometry)}; break; }
+        if (r) { parcel = {props: r.attributes || {}, geom: esriToGeo(r.geometry), full: true}; break; }
       } catch {}
     }
   }
@@ -1293,9 +1300,10 @@ async function searchOwners(q, onPart) {
   }
   // the county servers answer in about a second, the statewide one can take 10+:
   // onPart gets the list so far (same order and rules as the final list) each time a source answers
-  const parts = jobs.map(() => null);
+  // rows are added in the order the sources answer, so rows already on screen never move under a finger
+  const parts = jobs.map(() => null), arrived = [];
   const combine = final => {
-    let out = offline ? [] : parts.flatMap(x => x || []);
+    let out = offline ? [] : arrived.flatMap(i => parts[i] || []);
     if (final && !out.length) out = savedParcels.map(f => ({props: f.properties, geom: f.geometry, src: 'saved offline area'}));
     const seen = new Set();
     return out.filter(r => r.geom && matchesAll(ownerOf(r.props) || Object.values(r.props).join(' '), ws))
@@ -1303,7 +1311,7 @@ async function searchOwners(q, onPart) {
       // every Saratoga / Washington match (a common name can have 150+), plus up to 30 from the rest of the state
       .filter((nys => r => r.src !== 'NY State parcels' || nys++ < 30)(0));
   };
-  jobs.forEach((j, i) => j.then(v => { parts[i] = v; if (onPart && parts.some(x => x == null)) onPart(combine(false)); }, () => { parts[i] = []; }));
+  jobs.forEach((j, i) => j.then(v => { parts[i] = v; arrived.push(i); if (onPart && parts.some(x => x == null)) onPart(combine(false)); }, () => { parts[i] = []; arrived.push(i); }));
   await Promise.allSettled(jobs);
   return combine(true);
 }
