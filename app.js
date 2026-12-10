@@ -339,7 +339,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 57;
+const APP_VERSION = 58;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1140,7 +1140,7 @@ async function searchOwners(q, onPart) {
   for (const c of COUNTY_SERVICES.filter(c => c.layer != null)) {
     jobs.push((async () => {
       let res = [];
-      try {
+      if (!/FeatureServer\/?$/i.test(c.url)) try {   // FeatureServers have no "find"; go straight to the query below
         const ps = new URLSearchParams({searchText: key, contains: 'true', layers: [...new Set([c.qlayer, c.layer])].join(','), sr: '4326', returnGeometry: 'true', f: 'json'});
         if (c.ownerFields?.length) ps.set('searchFields', c.ownerFields.join(','));
         const j = await (await fetch(`${c.url}/find?${ps}`)).json();
@@ -1171,7 +1171,8 @@ async function searchOwners(q, onPart) {
     const seen = new Set();
     return out.filter(r => r.geom && matchesAll(ownerOf(r.props) || Object.values(r.props).join(' '), ws))
       .filter(r => { const k = ownerOf(r.props) + '|' + JSON.stringify(r.geom.coordinates[0][0]); return !seen.has(k) && seen.add(k); })
-      .slice(0, 30);
+      // every Saratoga / Washington match (a common name can have 150+), plus up to 30 from the rest of the state
+      .filter((nys => r => r.src !== 'NY State parcels' || nys++ < 30)(0));
   };
   jobs.forEach((j, i) => j.then(v => { parts[i] = v; if (onPart && parts.some(x => x == null)) onPart(combine(false)); }, () => { parts[i] = []; }));
   await Promise.allSettled(jobs);
@@ -1195,7 +1196,7 @@ let lastResults = [], searchSeq = 0;
 function showResults(owners, places, more) {
   lastResults = owners;
   const rows = [];
-  if (owners.length) rows.push('<li class="rh">Landowners</li>', ...owners.map((r, k) => {
+  if (owners.length) rows.push(`<li class="rh">Landowners (${owners.length}${more ? '+' : ''})${owners.length > 30 ? ' · add a first name to narrow it down' : ''}</li>`, ...owners.map((r, k) => {
     const p = r.props, ac = acresFor(p, r.geom);
     const where = [pick(p, /^parcel_?addr/i, /^address$/i, /site_?addr/i, /situs/i, /loc/i), pick(p, /citytown_?name/i, /^muni/i, /town/i)].filter(Boolean).join(', ');
     return `<li><button type="button" data-o="${k}"><b>${esc(ownerOf(p) || 'Owner')}</b><small>${esc([where, ac ? (+ac).toFixed(1) + ' ac' : ''].filter(Boolean).join(' · '))}</small></button></li>`;
