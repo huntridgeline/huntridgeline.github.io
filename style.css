@@ -289,4 +289,15 @@ body.fish .pin.hunt-pin{display:none}
 body:not(.fish) .pin.fish-pin{display:none}
 #info ol.steps{margin:.4em 0 .7em 1.25em;padding:0}
 #info ol.steps li{margin:.25em 0}
-#info textarea{box-sizing:border-box;background:#0e1712;color:#f6efe2;border:1px solid #3a4a40;border-radius:8px;padding:8px;font:12px/1.35 ui-monospace,monospace;word-break:break-all}
+#mvCode,#pasteArea{box-sizing:border-box;background:#0e1712;color:#f6efe2;border:1px solid #3a4a40;border-radius:8px;padding:8px;font:12px/1.35 ui-monospace,monospace;word-break:break-all}
+#info .permform{padding:0;background:none;border:0;box-shadow:none;display:flex;flex-direction:column;gap:12px;margin-top:8px}
+#info .permform label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--mute)}
+#info .permform .seg label{flex-direction:row}
+#info .permform input[type=tel],#info .permform input[type=date]{width:100%;background:#0e1712;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:16px;color:var(--ink);min-height:44px}
+.permbox{border:1px solid;border-left-width:5px;border-radius:10px;padding:10px 12px;margin:10px 0 4px}
+.permbox>b{display:block}.permbox>small{color:var(--mute)}
+.permbox .kv{margin:6px 0 0}
+.permhead{margin:16px 0 0;font-size:15px;color:var(--mute);font-weight:700}
+.permlist .permdot{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid rgba(0,0,0,.35)}
+.permlist .grow{flex:1}.permlist small{display:block;color:var(--mute)}
+.permlist .linkbtn{flex:none}

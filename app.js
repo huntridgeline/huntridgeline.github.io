@@ -127,6 +127,7 @@ const map = new maplibregl.Map({
       hi: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       offAreas: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       tracks: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
+      perms: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       acc: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       rec: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       recStart: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
@@ -179,6 +180,11 @@ const map = new maplibregl.Map({
         paint:{'text-color':'#ffffff', 'text-halo-color':'#0b3d6b', 'text-halo-width':1.6}},
       {id:'arc-fill', type:'fill', source:'arcParcels', paint:{'fill-color':'#ffd23f', 'fill-opacity':0.04}},
       {id:'arc-line', type:'line', source:'arcParcels', paint:{'line-color':'#ffd23f', 'line-width':['interpolate',['linear'],['zoom'],13,0.6,17,2]}},
+      // landowner permission (Hunt mode): green granted, yellow asked, red denied, gray expired
+      {id:'perm-fill', type:'fill', source:'perms', paint:{'fill-color':['get','color'], 'fill-opacity':0.22}},
+      {id:'perm-line', type:'line', source:'perms', layout:{'line-join':'round'}, paint:{'line-color':['get','color'], 'line-width':['interpolate',['linear'],['zoom'],11,1.5,16,3.5]}},
+      {id:'perm-label', type:'symbol', source:'perms', minzoom:13.5, layout:{'text-field':['get','label'], 'text-size':12, 'text-font':['Open Sans Semibold'], 'text-max-width':10},
+        paint:{'text-color':'#ffffff', 'text-halo-color':'#0e1712', 'text-halo-width':1.6}},
       {id:'scent-fill', type:'fill', source:'scent', paint:{'fill-color':['case',['get','ok'],'#ffb347','#ff4d4d'], 'fill-opacity':0.28}},
       {id:'scent-line', type:'line', source:'scent', paint:{'line-color':['case',['get','ok'],'#ffb347','#ff4d4d'], 'line-width':1.5, 'line-dasharray':[2,2]}},
       {id:'off-line', type:'line', source:'offAreas', paint:{'line-color':'#7fd3ff', 'line-width':2, 'line-dasharray':[3,2], 'line-opacity':0.8}},
@@ -242,6 +248,7 @@ function applyLayers() {
   ['fish-stream-case','fish-stream','fish-special','fish-stream-label'].forEach(l => vis(l, fish && prefs.trout));
   vis('fish-access', fish && prefs.facc); vis('water-pt', fish && prefs.waters); vis('ice-pt', fish && prefs.ice); vis('fish-pts', fish && prefs.fpts); vis('gauge-pt', fish && prefs.gauges);
   vis('wmu', prefs.wmu && !fish);
+  ['perm-fill','perm-line','perm-label'].forEach(l => vis(l, !fish));
   syncDepth();
   vis('slope', prefs.slope); vis('contour-line', prefs.con); vis('contour-label', prefs.con);
   vis('topo-con', base === 'topo' && !prefs.con); vis('topo-con-label', base === 'topo' && !prefs.con);
@@ -339,7 +346,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 58;
+const APP_VERSION = 59;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -688,6 +695,125 @@ const setHi = geom => map.getSource('hi').setData(geom ? {type:'Feature', geomet
 function showInfo(html) { $('info').hidden = false; $('infoBody').innerHTML = html; }
 $('infoClose').onclick = () => { $('info').hidden = true; setHi(null); };
 
+/* ---------- landowner permission ---------- */
+// Kept on the phone with the property outline, so the colors and details work with no service.
+const PERM = {
+  granted: {label: 'Permission granted', short: 'Granted', color: '#2fd36b'},
+  asked: {label: 'Asked, waiting to hear', short: 'Asked', color: '#ffd23f'},
+  denied: {label: 'Permission denied', short: 'Denied', color: '#ff4d4d'},
+  expired: {label: 'Permission expired', short: 'Expired', color: '#9aa0a6'}
+};
+let perms = store.get('perms', []);
+const parcelIdOf = p => pick(p, /^print_?key$/i, /swis_?sbl/i, /^parcelnumb$/i, /parcel_?id/i, /^pin$/i, /apn/i, /sbl/i);
+const permKey = (p, geom) => { const id = parcelIdOf(p); if (id) return (pick(p, /^swis$/i) || '') + '|' + id; const pt = firstPt({geometry: geom}); return pt ? 'pt|' + pt.map(n => (+n).toFixed(5)).join(',') : ''; };
+const permFor = (p, geom) => { const k = permKey(p, geom); return k ? perms.find(x => x.key === k) : null; };
+const isoToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const permDays = d => Math.round((new Date(d + 'T12:00') - new Date(isoToday() + 'T12:00')) / 864e5);
+const permState = pm => pm.status === 'granted' && pm.expires && pm.expires < isoToday() ? 'expired' : pm.status;
+const niceDate = d => new Date(d + 'T12:00').toLocaleDateString([], {month: 'short', day: 'numeric', year: 'numeric'});
+function expiryText(pm) {
+  if (!pm.expires || pm.status !== 'granted') return '';
+  const n = permDays(pm.expires);
+  return n < 0 ? `expired ${niceDate(pm.expires)}` : n === 0 ? 'expires today' : `good until ${niceDate(pm.expires)}${n <= 30 ? ` (${n} day${n === 1 ? '' : 's'} left)` : ''}`;
+}
+function drawPerms() {
+  const src = map.getSource('perms'); if (!src) return;
+  const fc = {type: 'FeatureCollection', features: perms.filter(pm => pm.geom).map(pm => {
+    const st = permState(pm);
+    return {type: 'Feature', geometry: pm.geom, properties: {color: PERM[st].color, label: PERM[st].short + (pm.owner ? '\n' + pm.owner : '')}};
+  })};
+  src.setData(fc);
+  // MapLibre 4.7 sometimes skips drawing the first change until the map moves; sending it again shows it right away
+  setTimeout(() => src.setData(fc), 400);
+}
+function savePerms() { store.set('perms', perms); drawPerms(); if (!panels.list.hidden) renderList(); }
+function inRing(pt, ring) { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c; } return c; }
+function inGeom(pt, g) {
+  const polys = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : [];
+  return polys.some(poly => inRing(pt, poly[0]) && !poly.slice(1).some(h => inRing(pt, h)));
+}
+const permAt = ll => perms.find(pm => pm.geom && inGeom([ll.lng, ll.lat], pm.geom));
+const telOf = ph => 'tel:' + ph.replace(/[^\d+]/g, '');
+// the block under a property's details: what you have saved, and a button to add or change it
+function permBlock(parcel) {
+  const pm = permFor(parcel.props, parcel.geom);
+  if (!pm) return `<div class="btnrow"><button type="button" id="permBtn">Track permission</button></div>`;
+  const st = permState(pm), exp = expiryText(pm);
+  return `<div class="permbox" style="border-color:${PERM[st].color}"><b style="color:${PERM[st].color}">● ${esc(PERM[st].label)}</b>${exp ? `<small>${esc(exp)}</small>` : ''}` +
+    kv([['Contact', pm.who], ['Phone', pm.phone], ['Notes', pm.notes]]) +
+    `<div class="btnrow">${pm.phone ? `<a class="linkbtn" href="${esc(telOf(pm.phone))}">Call</a>` : ''}<button type="button" id="permBtn">Edit permission</button></div></div>`;
+}
+function wirePerm(parcel, ll) { const b = $('permBtn'); if (b) b.onclick = () => editPerm(parcel, ll); }
+// the full outline: a tapped parcel only has the part drawn on screen, so ask the server for the whole thing
+async function fullGeom(parcel, ll) {
+  if (parcel.full || !ll || offline) return parcel.geom;
+  const q = new URLSearchParams({geometry: `${ll.lng},${ll.lat}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', outSR: '4326'});
+  for (const u of [...countyUrls(), parcelUrl()].filter(Boolean)) {
+    try { const f = (await arcQuery(u, new URLSearchParams(q)))[0]; if (f?.geometry && permKey(f.properties, f.geometry) === permKey(parcel.props, parcel.geom)) return f.geometry; } catch {}
+  }
+  return parcel.geom;
+}
+function editPerm(parcel, ll) {
+  const pm = permFor(parcel.props, parcel.geom), owner = ownerOf(parcel.props) || pm?.owner || 'This property';
+  const st = pm?.status || 'granted';
+  showInfo(`<span class="tag priv">Landowner permission</span><h2>${esc(owner)}</h2>
+    <form id="permForm" class="permform">
+      <div class="seg">${['granted', 'asked', 'denied'].map(k => `<label><input type="radio" name="pmst" value="${k}"${k === st ? ' checked' : ''}><span>${PERM[k].short}</span></label>`).join('')}</div>
+      <label>Who gave permission<input type="text" id="pmWho" placeholder="Name" value="${esc(pm?.who || '')}"></label>
+      <label>Phone<input type="tel" id="pmPhone" placeholder="(518) 555-0123" value="${esc(pm?.phone || '')}"></label>
+      <label id="pmExpL">Good until <small>(leave empty if it does not expire)</small><input type="date" id="pmExp" value="${esc(pm?.expires || '')}"></label>
+      <label>Notes<textarea id="pmNotes" rows="3" placeholder="Where to park, which seasons, deer only, call before coming…">${esc(pm?.notes || '')}</textarea></label>
+      <div class="btnrow"><button class="primary" type="submit" id="pmSave">Save</button><button type="button" id="pmCancel">Cancel</button>${pm ? '<button type="button" class="danger" id="pmDel">Remove</button>' : ''}</div>
+    </form>`);
+  const syncExp = () => { $('pmExpL').hidden = document.querySelector('input[name=pmst]:checked').value !== 'granted'; };
+  document.querySelectorAll('input[name=pmst]').forEach(r => r.onchange = syncExp); syncExp();
+  $('pmCancel').onclick = () => { $('info').hidden = true; setHi(null); };
+  if (pm) $('pmDel').onclick = e => {
+    const b = e.currentTarget;
+    if (b.dataset.armed) { perms = perms.filter(x => x !== pm); savePerms(); $('info').hidden = true; setHi(null); return toast('Permission removed'); }
+    b.dataset.armed = '1'; b.textContent = 'Tap again to remove'; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Remove'; } }, 3000);
+  };
+  $('permForm').onsubmit = async e => {
+    e.preventDefault();
+    const status = document.querySelector('input[name=pmst]:checked').value;
+    const rec = pm || {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), key: permKey(parcel.props, parcel.geom), created: Date.now()};
+    Object.assign(rec, {status, who: $('pmWho').value.trim(), phone: $('pmPhone').value.trim(), expires: status === 'granted' ? $('pmExp').value : '', notes: $('pmNotes').value.trim(),
+      owner: ownerOf(parcel.props) || rec.owner || '', parcelId: parcelIdOf(parcel.props) || '', acres: acresFor(parcel.props, parcel.geom), props: parcel.props, updated: Date.now()});
+    $('pmSave').disabled = true; $('pmSave').textContent = 'Saving…';
+    rec.geom = await fullGeom(parcel, ll);
+    if (!pm) perms.push(rec);
+    savePerms(); $('info').hidden = true; setHi(null);
+    toast(`Saved: ${PERM[permState(rec)].short}${rec.owner ? ' · ' + rec.owner : ''}`);
+  };
+}
+// a reminder once a day when a permission runs out within two weeks (or just ran out)
+function permReminder() {
+  if (store.get('permNag', '') === isoToday()) return;
+  const soon = perms.filter(pm => pm.status === 'granted' && pm.expires && permDays(pm.expires) <= 14 && permDays(pm.expires) >= -7)
+    .sort((a, b) => a.expires.localeCompare(b.expires));
+  if (!soon.length) return;
+  store.set('permNag', isoToday());
+  const pm = soon[0], n = permDays(pm.expires);
+  setTimeout(() => toast(`Permission for ${pm.owner || 'a property'} ${n < 0 ? 'has expired' : n === 0 ? 'expires today' : `expires in ${n} day${n === 1 ? '' : 's'}`}${soon.length > 1 ? ` (+${soon.length - 1} more)` : ''}`), 3500);
+}
+function renderPerms() {
+  const show = mode !== 'fish' && perms.length > 0;
+  $('permHead').hidden = $('permList').hidden = !show; if (!show) return;
+  const order = {granted: 0, expired: 1, asked: 2, denied: 3};
+  const list = perms.slice().sort((a, b) => order[permState(a)] - order[permState(b)] || (a.owner || '').localeCompare(b.owner || ''));
+  $('permList').innerHTML = list.map(pm => {
+    const st = permState(pm), bits = [PERM[st].short, expiryText(pm), pm.acres ? (+pm.acres).toFixed(1) + ' ac' : '', pm.who].filter(Boolean);
+    return `<li data-perm="${esc(pm.id)}"><span class="permdot" style="background:${PERM[st].color}"></span><span class="grow"><b>${esc(pm.owner || 'Property')}</b><small>${esc(bits.join(' · '))}</small></span>` +
+      (pm.phone ? `<a class="linkbtn" href="${esc(telOf(pm.phone))}">Call</a>` : '') + `</li>`;
+  }).join('');
+}
+$('permList').onclick = e => {
+  if (e.target.closest('a')) return;
+  const li = e.target.closest('li[data-perm]'); if (!li) return;
+  const pm = perms.find(x => x.id === li.dataset.perm); if (!pm?.geom) return;
+  if (matchMedia('(max-width:600px)').matches) panels.list.hidden = true;
+  openParcel({props: pm.props || {OWNER: pm.owner}, geom: pm.geom, src: 'your permission list'});
+};
 async function identify(e) {
   const ll = e.lngLat, parts = [];
   const placeP = placeOf(ll);
@@ -704,7 +830,7 @@ async function identify(e) {
       try {
         const fs = await arcQuery(u, new URLSearchParams(q));
         if (fs[0]) {
-          parcel = {props: fs[0].properties, geom: fs[0].geometry};
+          parcel = {props: fs[0].properties, geom: fs[0].geometry, full: true};
           const c = COUNTY_SERVICES.find(c => c.mode === 'query' && u === `${c.url}/${c.qlayer}`);
           if (c && c.lastCount === 0 && !c.okOnce && prefs.par) countyRaster(c, c.i, c.L, c.j, 'lines came back empty');
           break;
@@ -723,10 +849,11 @@ async function identify(e) {
       } catch {}
     }
   }
+  if (!parcel) { const pm = permAt(ll); if (pm) parcel = {props: pm.props || {OWNER: pm.owner}, geom: pm.geom, full: true}; }  // saved permission, works with no service
   if (parcel) {
     const p = parcel.props, ac = pick(p, /^ll_gisacre$/i, /gis_?acre/i, /deeded_?acre/i, /acre/i) || (acresOf(parcel.geom)?.toFixed(1) ?? '');
     hiGeom = parcel.geom;
-    parts.push(parcelHtml(p, ac));
+    parts.push(parcelHtml(p, ac) + (mode !== 'fish' ? permBlock(parcel) : ''));
   }
 
   const b0 = map.getBounds(), c0 = map.getCanvas();
@@ -806,6 +933,7 @@ async function identify(e) {
   showInfo(head + (extra ? `<p class="note">${esc(extra)}</p>` : '') + parts.join('<hr class="sep">') +
     `<div class="btnrow"><button class="primary" id="pinHere">Drop pin here</button><button id="copyLL">Copy coordinates</button></div>`);
   $('pinHere').onclick = () => { $('info').hidden = true; editWaypoint(null, ll); };
+  if (parcel) wirePerm(parcel, ll);
   $('copyLL').onclick = () => navigator.clipboard.writeText(fmt(ll.lat, ll.lng)).then(() => toast('Copied'), () => toast(fmt(ll.lat, ll.lng)));
 }
 
@@ -986,6 +1114,7 @@ async function showWaypoint(w) {
   $('wpCopy').onclick = () => navigator.clipboard.writeText(fmt(w.lat, w.lng)).then(() => toast('Copied'), () => toast(fmt(w.lat, w.lng)));
 }
 function renderList() {
+  renderPerms();
   const f = $('wpFilter').value.toLowerCase();
   const mine = wps.filter(pinInMode);
   const items = mine.filter(w => !f || (w.name + ' ' + w.notes + ' ' + typeOf(w.type).label).toLowerCase().includes(f));
@@ -1190,7 +1319,8 @@ function openParcel(r) {
   map.fitBounds(bboxOf(r.geom), {padding: 60, maxZoom: 17});
   setHi(r.geom);
   showInfo(`<h2>${esc(ownerOf(r.props) || 'Property')}</h2>` + parcelHtml(r.props, acresFor(r.props, r.geom)) +
-    `<p class="note">From ${esc(r.src)} records</p>`);
+    (mode !== 'fish' ? permBlock({props: r.props, geom: r.geom}) : '') + `<p class="note">From ${esc(r.src)} records</p>`);
+  wirePerm({props: r.props, geom: r.geom, full: true}, null);
 }
 let lastResults = [], searchSeq = 0;
 function showResults(owners, places, more) {
@@ -1645,7 +1775,7 @@ async function seenAll() {
 async function moveLink() {
   const settings = {}; for (const k of MOVE_KEYS) { const v = store.get(k, undefined); if (v !== undefined) settings[k] = v; }
   const recording = store.get('recording', null);
-  const tries = [{wps, tracks, recording, settings, seen: await seenAll()}, {wps, tracks, recording, settings}, {wps, tracks: [], recording: null, settings}];
+  const tries = [{wps, tracks, recording, settings, perms, seen: await seenAll()}, {wps, tracks, recording, settings, perms}, {wps, tracks: [], recording: null, settings, perms}];
   const canZ = 'CompressionStream' in window;
   for (const d of tries) {
     const json = JSON.stringify(d);
@@ -1711,14 +1841,17 @@ async function offerImport(code, zipped) {
   const newW = (d.wps || []).filter(w => isFinite(w.lat) && isFinite(w.lng) && !wps.some(x => x.id === w.id || (Math.abs(x.lat - w.lat) < 1e-6 && Math.abs(x.lng - w.lng) < 1e-6)));
   const newT = (d.tracks || []).filter(t => Array.isArray(t.pts) && !tracks.some(x => x.id === t.id));
   const hasSet = d.settings && Object.keys(d.settings).length, seenN = d.seen ? Object.keys(d.seen).length : 0;
-  if (!newW.length && !newT.length && !hasSet && !seenN) return toast('Your pins and tracks are already here');
+  const newP = (d.perms || []).filter(x => x && x.key && !perms.some(y => y.key === x.key && (y.updated || 0) >= (x.updated || 0)));
+  if (!newW.length && !newT.length && !hasSet && !seenN && !newP.length) return toast('Your pins and tracks are already here');
   const bits = [`${newW.length} pin${newW.length === 1 ? '' : 's'}`, `${newT.length} track${newT.length === 1 ? '' : 's'}`];
+  if (newP.length) bits.push(`${newP.length} landowner permission${newP.length === 1 ? '' : 's'}`);
   if (hasSet) bits.push('your map settings'); if (seenN) bits.push('landowners you looked up');
   showInfo(`<span class="tag wp">Welcome to Scrapeline</span><h2>Bring your stuff over?</h2><p>${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]} from your other app.</p><div class="btnrow"><button class="primary" id="impYes">Add them</button><button id="impNo">Not now</button></div>`);
   $('impNo').onclick = () => { $('info').hidden = true; };
   $('impYes').onclick = async () => {
     wps.push(...newW); saveWps();
     tracks.push(...newT); store.set('tracks', tracks);
+    if (newP.length) { perms = perms.filter(y => !newP.some(x => x.key === y.key)).concat(newP); store.set('perms', perms); }
     if (d.recording && !store.get('recording', null)) store.set('recording', d.recording);
     if (hasSet) for (const k of MOVE_KEYS) if (k in d.settings) store.set(k, d.settings[k]);
     if (seenN && 'caches' in window) try { const c = await caches.open(SEEN); for (const [k, v] of Object.entries(d.seen)) await c.put(`https://ridgeline.seen/${k}.json`, new Response(JSON.stringify(v), {headers: {'Content-Type': 'application/json'}})); } catch {}
@@ -2574,7 +2707,7 @@ let started = false;
 function startup() {
   if (started || !(map.style && map.style._loaded && map.getSource('arcParcels'))) return; started = true;
   setupParcels(); drawMarkers(); renderStatus(); fetchWind(true); fetchWx(true);
-  drawTracks(); renderRec();
+  drawTracks(); renderRec(); drawPerms(); permReminder();
   if (rec && !rec.paused) { keepAwake(true); startWatch(); toast('Still recording your track'); }
   loadSavedParcels().then(() => { renderOff(); if (offline) setOffline(true); });
   countyReady = Promise.all(COUNTY_SERVICES.map(discoverCounty));

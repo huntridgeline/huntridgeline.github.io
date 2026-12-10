@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scrapeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=58">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=58">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=59">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=59">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Scrapeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=58">
+<link rel="stylesheet" href="style.css?v=59">
 </head>
 <body>
 <div id="map"></div>
@@ -224,6 +224,8 @@
   <div class="phead"><h2>My waypoints</h2><button class="x" data-close>&times;</button></div>
   <input id="wpFilter" type="search" placeholder="Filter pins">
   <ul id="wpList" class="wplist"></ul>
+  <h3 id="permHead" class="permhead" hidden>Landowner permission</h3>
+  <ul id="permList" class="wplist permlist" hidden></ul>
   <p id="wpEmpty" class="note">No pins yet. Tap <b>Pin</b>, then tap the map where your stand is.</p>
   <div class="btnrow">
     <button id="moveBtn" class="primary" hidden>Copy my stuff for the new app</button>
@@ -262,6 +264,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=58"></script>
+<script src="app.js?v=59"></script>
 </body>
 </html>
