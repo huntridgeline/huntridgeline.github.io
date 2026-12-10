@@ -1,6 +1,6 @@
 {
   "name": "Scrapeline Hunt Map",
-  "short_name": "Scrapeline",
+  "short_name": "Scrapeline Hunt",
   "description": "Hunting map with property lines, landowners, state land, stands, wind and 3D terrain.",
   "start_url": "./",
   "scope": "./",
