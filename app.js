@@ -128,6 +128,7 @@ const map = new maplibregl.Map({
       offAreas: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       tracks: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       perms: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
+      pubHunt: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       acc: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       rec: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       recStart: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
@@ -203,6 +204,11 @@ const map = new maplibregl.Map({
       {id:'gauge-pt', type:'symbol', source:'gauges', layout:{visibility:'none', 'icon-image':'fi-gauge', 'icon-allow-overlap':true,
         'text-field':['step',['zoom'],'',9,['get','label']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.4], 'text-anchor':'top', 'text-optional':true},
         paint:{'text-color':'#e1f5fe', 'text-halo-color':'#01579b', 'text-halo-width':1.5}},
+      // huntable public land (Hunt mode): green tree = hunting allowed, amber = check the rules
+      {id:'pubhunt-pt', type:'symbol', source:'pubHunt', minzoom:9, layout:{'icon-image':['match',['get','k'],'ok','ph-ok','ph-check'], 'icon-allow-overlap':false, 'icon-padding':2,
+        'symbol-sort-key':['match',['get','k'],'ok',0,1],
+        'text-field':['step',['zoom'],'',11.5,['get','n']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.5], 'text-anchor':'top', 'text-optional':true, 'text-max-width':9},
+        paint:{'text-color':'#ffffff', 'text-halo-color':'#173d1c', 'text-halo-width':1.5}},
       {id:'trk-line', type:'line', source:'tracks', layout:{'line-cap':'round', 'line-join':'round'}, paint:{'line-color':['get','color'], 'line-width':4, 'line-opacity':0.9}},
       {id:'rec-line', type:'line', source:'rec', layout:{'line-cap':'round', 'line-join':'round'}, paint:{'line-color':'#ff2d2d', 'line-width':5}},
       {id:'rec-start', type:'circle', source:'recStart', paint:{'circle-radius':7, 'circle-color':'#2fbf5f', 'circle-stroke-color':'#fff', 'circle-stroke-width':2}},
@@ -234,7 +240,7 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 /* ---------- layer toggles ---------- */
 const vis = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
 let mode = store.get('mode', 'hunt') === 'fish' ? 'fish' : 'hunt';   // Hunt or Fish
-const prefs = Object.assign({base:'hybrid', pub:true, dec:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, depth:true, fbase:'topo', facc:true, fpts:true, gauges:true, waters:true, ice:true, scent:true, ex:1.5}, store.get('prefs', {}));
+const prefs = Object.assign({base:'hybrid', pub:true, dec:true, hpub:true, cov:false, wmu:false, par:true, hill:false, con:false, slope:false, trout:true, depth:true, fbase:'topo', facc:true, fpts:true, gauges:true, waters:true, ice:true, scent:true, ex:1.5}, store.get('prefs', {}));
 // Hunt and Fish each remember their own base map; fish starts on Topo, where the lake depth charts show
 const curBase = () => mode === 'fish' ? prefs.fbase : prefs.base;
 const syncBaseRadio = () => { const r = document.querySelector(`input[name=base][value=${curBase()}]`); if (r) r.checked = true; };
@@ -249,6 +255,7 @@ function applyLayers() {
   vis('fish-access', fish && prefs.facc); vis('water-pt', fish && prefs.waters); vis('ice-pt', fish && prefs.ice); vis('fish-pts', fish && prefs.fpts); vis('gauge-pt', fish && prefs.gauges);
   vis('wmu', prefs.wmu && !fish);
   ['perm-fill','perm-line','perm-label'].forEach(l => vis(l, !fish));
+  vis('pubhunt-pt', !fish && prefs.hpub);
   syncDepth();
   vis('slope', prefs.slope); vis('contour-line', prefs.con); vis('contour-label', prefs.con);
   vis('topo-con', base === 'topo' && !prefs.con); vis('topo-con-label', base === 'topo' && !prefs.con);
@@ -267,6 +274,7 @@ $('ovScent').checked = prefs.scent;
 $('ovScent').onchange = e => { prefs.scent = e.target.checked; store.set('prefs', prefs); updateCones(); };
 $('ovDec').checked = prefs.dec; $('ovCov').checked = prefs.cov;
 $('ovDec').onchange = e => { prefs.dec = e.target.checked; applyLayers(); };
+$('ovHpub').checked = prefs.hpub; $('ovHpub').onchange = e => { prefs.hpub = e.target.checked; applyLayers(); loadPub(); };
 $('ovWmu').checked = prefs.wmu;
 $('ovWmu').onchange = e => { prefs.wmu = e.target.checked; applyLayers(); };
 $('ovCov').onchange = e => { prefs.cov = e.target.checked; applyLayers(); if (prefs.cov) map.getZoom() > 11 && map.easeTo({zoom: 8}); };
@@ -346,7 +354,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 60;
+const APP_VERSION = 61;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -821,6 +829,90 @@ $('permList').onclick = e => {
   if (matchMedia('(max-width:600px)').matches) panels.list.hidden = true;
   openParcel({props: pm.props || {OWNER: pm.owner}, geom: pm.geom, src: 'your permission list'});
 };
+/* ---------- huntable public land icons (NYS DEC state land) ---------- */
+// One icon inside each DEC property: green where hunting is allowed (State Forests, WMAs, Forest Preserve),
+// amber where the rules vary (Unique Areas, Multiple Use Areas...). Points seen once are kept for no service.
+const PUB_OK = /state forest|wildlife management|\bwma\b|forest preserve|wild forest|wilderness|primitive|canoe area|reforestation|game farm area/i;
+const PUB_CHECK = /unique area|multiple use|nature and historic|state park|recreation area|historic site/i;
+const PUB_NO = /hatchery|campground|day use|environmental (education|center)|tree nursery|nursery|office|headquarter|fire tower site|boat launch|fishing access site|easement/i;
+function huntClass(a) {
+  const txt = Object.values(a || {}).filter(v => typeof v === 'string').join(' ');
+  if (PUB_NO.test(txt) && !PUB_OK.test(txt)) return null;
+  return PUB_OK.test(txt) ? 'ok' : PUB_CHECK.test(txt) ? 'check' : 'check';
+}
+const huntLine = k => k === 'ok'
+  ? '<p class="huntok">🦌 <b>Hunting allowed</b> on this state land during open seasons. Follow DEC rules for this property (posted signs, tree-stand and blind rules, any closed areas).</p>'
+  : k === 'check' ? '<p class="huntcheck">⚠️ <b>Check the rules before hunting.</b> Hunting is allowed on some of these areas and not others. Look for posted signs or the DEC page for this property.</p>' : '';
+// a point inside the polygon (the middle of its bounding box when that falls inside, else the middle of the widest crossing)
+function labelPt(g) {
+  const polys = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : [];
+  if (!polys.length) return null;
+  const area = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0));
+  const poly = polys.reduce((a, b) => area(b[0]) > area(a[0]) ? b : a);
+  let w = 180, e = -180, s = 90, n = -90;
+  for (const [x, y] of poly[0]) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
+  const mid = [(w + e) / 2, (s + n) / 2], one = {type: 'Polygon', coordinates: poly};
+  if (inGeom(mid, one)) return mid;
+  for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    const y = s + (n - s) * f, xs = [];
+    for (const ring of poly) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [x1, y1] = ring[i], [x2, y2] = ring[j];
+      if ((y1 > y) !== (y2 > y)) xs.push(x1 + (y - y1) * (x2 - x1) / (y2 - y1));
+    }
+    xs.sort((a, b) => a - b);
+    let best = null; for (let i = 0; i + 1 < xs.length; i += 2) if (!best || xs[i + 1] - xs[i] > best[1] - best[0]) best = [xs[i], xs[i + 1]];
+    if (best) return [(best[0] + best[1]) / 2, y];
+  }
+  return poly[0][0];
+}
+const pubStore = store.get('pubHunt', {cells: {}, pts: []});
+const PUB_CELL = 0.25;   // degrees; each square is asked for once a month
+let pubBusy = false;
+function addPubIcons() {
+  const icon = (id, bg) => {
+    if (map.hasImage(id)) return;
+    const S = 60, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d');
+    g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 3, 0, 7); g.fillStyle = bg; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+    // a pine tree
+    g.save(); g.translate(4, 4); g.fillStyle = '#fff'; g.beginPath();
+    g.moveTo(26, 9); g.lineTo(36, 22); g.lineTo(31, 22); g.lineTo(39, 33); g.lineTo(13, 33); g.lineTo(21, 22); g.lineTo(16, 22); g.closePath(); g.fill();
+    g.fillRect(23.5, 33, 5, 8); g.restore();
+    map.addImage(id, g.getImageData(0, 0, S, S), {pixelRatio: 2});
+  };
+  icon('ph-ok', '#2e7d32'); icon('ph-check', '#e08a00');
+}
+function drawPub() {
+  const src = map.getSource('pubHunt'); if (!src) return;
+  const fc = {type: 'FeatureCollection', features: pubStore.pts.map(p => ({type: 'Feature', geometry: {type: 'Point', coordinates: p.c}, properties: {k: p.k, n: p.n}}))};
+  src.setData(fc); setTimeout(() => src.setData(fc), 400);   // MapLibre 4.7 can skip the first change until the map moves
+}
+async function loadPub() {
+  if (pubBusy || offline || mode === 'fish' || !prefs.hpub || map.getZoom() < 9) return;
+  const b = map.getBounds(), now = Date.now(), cells = [];
+  for (let x = Math.floor(b.getWest() / PUB_CELL); x <= Math.floor(b.getEast() / PUB_CELL); x++)
+    for (let y = Math.floor(b.getSouth() / PUB_CELL); y <= Math.floor(b.getNorth() / PUB_CELL); y++) {
+      const key = x + '_' + y; if (!(now - (pubStore.cells[key] || 0) < 30 * 864e5)) cells.push([key, x, y]);
+    }
+  if (!cells.length) return;
+  pubBusy = true;
+  try {
+    for (const [key, x, y] of cells.slice(0, 6)) {
+      const q = new URLSearchParams({where: '1=1', geometry: JSON.stringify({xmin: x * PUB_CELL, ymin: y * PUB_CELL, xmax: (x + 1) * PUB_CELL, ymax: (y + 1) * PUB_CELL, spatialReference: {wkid: 4326}}),
+        geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', outSR: '4326', returnGeometry: 'true', maxAllowableOffset: '0.0004'});
+      let feats; try { feats = await arcQuery(`${NYS_DEC}/2`, q); } catch { continue; }   // try this square again next time
+      for (const f of feats) {
+        const k = huntClass(f.properties), c = k && labelPt(f.geometry); if (!c) continue;
+        const a = f.properties || {}, n = pick(a, /facility/i, /^name$/i, /unit_?name/i, /name/i) || 'State land';
+        const pt = {n: String(n), k, c: [+c[0].toFixed(5), +c[1].toFixed(5)]};
+        if (!pubStore.pts.some(p => p.n === pt.n && Math.abs(p.c[0] - pt.c[0]) < 1e-4 && Math.abs(p.c[1] - pt.c[1]) < 1e-4)) pubStore.pts.push(pt);
+      }
+      pubStore.cells[key] = now;
+    }
+    if (pubStore.pts.length > 4000) pubStore.pts.splice(0, pubStore.pts.length - 4000);
+    store.set('pubHunt', pubStore); drawPub();
+  } finally { pubBusy = false; }
+}
+let pubTimer; map.on('moveend', () => { clearTimeout(pubTimer); pubTimer = setTimeout(loadPub, 600); });
 async function identify(e) {
   const ll = e.lngLat, parts = [];
   const placeP = placeOf(ll);
@@ -881,7 +973,7 @@ async function identify(e) {
           ['Class', pick(a, /class/i)],
           ['Region', pick(a, /region/i)],
           ['Acres', (v => v ? Math.round(+v).toLocaleString() : '')(pick(a, /acre/i))]
-        ]) + `<p class="note">Check DEC rules for this property (season dates, permits, tree-stand regulations) before hunting.</p>`);
+        ]) + (mode !== 'fish' && huntClass(a) ? huntLine(huntClass(a)) : `<p class="note">Check DEC rules for this property (season dates, permits, tree-stand regulations) before hunting.</p>`));
       }
     } catch {}
   }
@@ -2692,7 +2784,7 @@ function setMode(m, quiet) {
   document.querySelectorAll('#modeSw button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   if (panels.season && mode === 'fish') panels.season.hidden = true;
   if (panels.fish && mode === 'hunt') panels.fish.hidden = true;
-  if (map.style && map.style._loaded) { applyLayers(); updateCones(); if (mode === 'fish') { addFishIcons(); loadFish(); loadWaters(); fetchGauges(); drawGauges(); } }
+  if (map.style && map.style._loaded) { applyLayers(); updateCones(); if (mode === 'hunt') loadPub(); if (mode === 'fish') { addFishIcons(); loadFish(); loadWaters(); fetchGauges(); drawGauges(); } }
   renderSun(); renderFish(); if (wx) renderWx();
   if (!quiet) toast(mode === 'fish' ? 'Fish mode · trout streams, launches, stream gauges' : 'Hunt mode');
 }
@@ -2716,6 +2808,7 @@ function startup() {
   if (started || !(map.style && map.style._loaded && map.getSource('arcParcels'))) return; started = true;
   setupParcels(); drawMarkers(); renderStatus(); fetchWind(true); fetchWx(true);
   drawTracks(); renderRec(); drawPerms(); permReminder();
+  addPubIcons(); drawPub(); loadPub();
   if (rec && !rec.paused) { keepAwake(true); startWatch(); toast('Still recording your track'); }
   loadSavedParcels().then(() => { renderOff(); if (offline) setOffline(true); });
   countyReady = Promise.all(COUNTY_SERVICES.map(discoverCounty));
