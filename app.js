@@ -339,7 +339,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 51;
+const APP_VERSION = 52;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {

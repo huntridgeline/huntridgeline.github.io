@@ -13,6 +13,6 @@
 <path d="M-34 -58 V58 M34 -58 V58 M-34 -30 H34 M-34 4 H34 M-34 38 H34 M-50 -58 H50"/></g>
 </g>
 <circle cx="552" cy="528" r="12" fill="#fff"/>
-<text x="512" y="890" text-anchor="middle" font-family="Inter Display" font-weight="900" font-size="128" letter-spacing="10" fill="#f6efe2">RIDGELINE</text>
+<text x="512" y="890" text-anchor="middle" font-family="Inter Display" font-weight="900" font-size="109" letter-spacing="9" fill="#f6efe2">SCRAPELINE</text>
 <rect x="392" y="922" width="240" height="10" rx="5" fill="#ff6a13"/>
 </svg>
