@@ -339,7 +339,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1107,7 +1107,7 @@ function download(name, text, type) {
 }
 const xml = s => esc(s).replace(/&#39;/g, '&apos;');
 $('expGpx').onclick = () => download('hunt-waypoints.gpx',
-  `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Ridgeline Hunt Map" xmlns="http://www.topografix.com/GPX/1/1">\n` +
+  `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Scrapeline Hunt Map" xmlns="http://www.topografix.com/GPX/1/1">\n` +
   wps.map(w => `  <wpt lat="${w.lat}" lon="${w.lng}"><name>${xml(w.name)}</name><desc>${xml([w.notes, w.winds?.length ? 'Good winds: ' + w.winds.join(' ') : ''].filter(Boolean).join(' | '))}</desc><type>${xml(typeOf(w.type).label)}</type></wpt>`).join('\n') + '\n</gpx>\n', 'application/gpx+xml');
 $('expJson').onclick = () => download('hunt-waypoints.geojson', JSON.stringify({type:'FeatureCollection',
   features: wps.map(w => ({type:'Feature', geometry:{type:'Point', coordinates:[w.lng, w.lat]}, properties:{name:w.name, type:w.type, notes:w.notes, winds:w.winds || [], created:w.created}}))}, null, 2), 'application/geo+json');
@@ -1719,7 +1719,7 @@ $('trkDiscard').onclick = () => {
   delete $('trkDiscard').dataset.armed; $('trkDiscard').textContent = 'Discard';
   stopWatch(); keepAwake(false); rec = null; store.set('recording', null); drawTracks(); renderRec(); toast('Recording discarded');
 };
-const gpxTrack = t => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Ridgeline Hunt Map" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${xml(t.name)}</name><trkseg>\n` +
+const gpxTrack = t => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Scrapeline Hunt Map" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${xml(t.name)}</name><trkseg>\n` +
   t.pts.map(p => `<trkpt lat="${p[1]}" lon="${p[0]}"><time>${new Date(p[2]).toISOString()}</time></trkpt>`).join('\n') + '\n</trkseg></trk>\n</gpx>\n';
 let tdelArmed = null;
 $('trkList').onclick = e => {

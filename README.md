@@ -1,4 +1,4 @@
-# Ridgeline Hunt Map
+# Scrapeline Hunt Map
 
 A free, browser-based hunting map: satellite/topo base maps, public land, private parcel lines with owner names, tree-stand waypoints, and a 3D terrain mode.
 
