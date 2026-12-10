@@ -339,7 +339,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 54;
+const APP_VERSION = 55;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1648,7 +1648,7 @@ async function goMove() {
 }
 // iPhone keeps every home-screen app's storage apart (and apart from Safari), so a link can land
 // in the wrong place. Copy & paste crosses between them, so that is the main way to move.
-const moveCode = () => moveLink().then(r => 'Scrapeline move code (paste it in the new app: Pins, then Paste from old app)\n' + r.link.split('#')[1]);
+const moveCode = () => moveLink().then(r => 'Scrapeline move code (paste it in the app: Pins, then Paste my stuff)\n' + r.link.split('#')[1]);
 function showCode(text) {
   showInfo(`<h2>Copy this code</h2><p>Your phone would not let the app copy it. Press and hold in the box, tap <b>Select All</b>, then <b>Copy</b>.</p><textarea id="mvCode" readonly rows="5" style="width:100%">${esc(text)}</textarea>`);
   const t = $('mvCode'); t.focus(); t.select();
@@ -1660,7 +1660,7 @@ async function copyMove() {
     else await navigator.clipboard.writeText(await textP);
   } catch { return showCode(await textP); }
   store.set('movedAt', Date.now());
-  showInfo(`<span class="tag wp">Copied</span><h2>Now paste it in the new app</h2><ol class="steps"><li>Open <b>scrapeline.github.io</b> in Safari and add it to your home screen (Share, then Add to Home Screen), if you have not yet.</li><li>Open the new <b>Scrapeline</b> app from your home screen.</li><li>Tap <b>Pins</b>, then <b>Paste from old app</b>.</li></ol><p class="note">Keep this old app until you see your pins in the new one.</p>`);
+  showInfo(`<span class="tag wp">Copied</span><h2>Now paste it in the new app</h2><ol class="steps"><li>Open <b>scrapeline.github.io</b> in Safari and add it to your home screen (Share, then Add to Home Screen), if you have not yet.</li><li>Open the <b>Scrapeline</b> app from your home screen.</li><li>Tap <b>Pins</b>, then <b>Paste my stuff</b>.</li></ol><p class="note">Keep this one until you see your pins in the other one.</p>`);
 }
 if (isOldHome) {
   $('moveBtn').hidden = false;
@@ -1670,20 +1670,24 @@ if (isOldHome) {
   const moved = store.get('movedAt', 0);
   if (!location.hash && Date.now() - moved > 7 * 864e5) setTimeout(() => {
     if (!$('info').hidden) return;
-    showInfo(`<span class="tag wp">New address</span><h2>Scrapeline has moved</h2><p>The app now lives at <b>scrapeline.github.io</b>. Bring your pins, tracks, settings and looked-up landowners with you:</p><ol class="steps"><li>Tap <b>Copy my stuff</b>.</li><li>Open the new Scrapeline app (add it to your home screen first).</li><li>Tap <b>Pins</b>, then <b>Paste from old app</b>.</li></ol><p class="note">This address keeps working for now, so nothing is lost.</p><div class="btnrow"><button class="primary" id="mvYes">Copy my stuff</button><button id="mvLink">Open by link</button><button id="mvNo">Later</button></div>`);
+    showInfo(`<span class="tag wp">New address</span><h2>Scrapeline has moved</h2><p>The app now lives at <b>scrapeline.github.io</b>. Bring your pins, tracks, settings and looked-up landowners with you:</p><ol class="steps"><li>Tap <b>Copy my stuff</b>.</li><li>Open the new Scrapeline app (add it to your home screen first).</li><li>Tap <b>Pins</b>, then <b>Paste my stuff</b>.</li></ol><p class="note">This address keeps working for now, so nothing is lost.</p><div class="btnrow"><button class="primary" id="mvYes">Copy my stuff</button><button id="mvLink">Open by link</button><button id="mvNo">Later</button></div>`);
     $('mvYes').onclick = copyMove;
     $('mvLink').onclick = goMove;
     $('mvNo').onclick = () => { $('info').hidden = true; };
   }, 1500);
 } else {
+  // also on the new address: move between Safari and the home-screen app, or to a new phone
+  $('moveBtn').hidden = false;
+  $('moveBtn').onclick = copyMove;
+  $('moveBtn').textContent = 'Copy my stuff';
   $('pasteBtn').hidden = false;
   const takeCode = text => { const m = String(text || '').match(/(import|move)=([A-Za-z0-9_-]{20,})/); if (!m) return false; offerImport(m[2], m[1] === 'move'); return true; };
   const pasteBox = () => {
     showInfo(`<h2>Paste your move code</h2><p>Press and hold in the box and tap <b>Paste</b>.</p><textarea id="pasteArea" rows="5" style="width:100%"></textarea><div class="btnrow"><button class="primary" id="pasteGo">Bring it over</button></div>`);
-    $('pasteGo').onclick = () => { if (!takeCode($('pasteArea').value)) toast('That is not a move code. Copy it again in the old app.'); };
+    $('pasteGo').onclick = () => { if (!takeCode($('pasteArea').value)) toast('That is not a move code. Tap Copy my stuff again.'); };
   };
   $('pasteBtn').onclick = async () => {
-    try { const t = await navigator.clipboard.readText(); if (takeCode(t)) return; toast('No move code copied yet. Tap Copy my stuff in the old app first.'); }
+    try { const t = await navigator.clipboard.readText(); if (takeCode(t)) return; toast('No move code copied yet. Tap Copy my stuff in the other app first.'); }
     catch { pasteBox(); }
   };
 }
@@ -1696,7 +1700,7 @@ async function offerImport(code, zipped) {
   if (!newW.length && !newT.length && !hasSet && !seenN) return toast('Your pins and tracks are already here');
   const bits = [`${newW.length} pin${newW.length === 1 ? '' : 's'}`, `${newT.length} track${newT.length === 1 ? '' : 's'}`];
   if (hasSet) bits.push('your map settings'); if (seenN) bits.push('landowners you looked up');
-  showInfo(`<span class="tag wp">Welcome to Scrapeline</span><h2>Bring your stuff over?</h2><p>${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]} from the old address.</p><div class="btnrow"><button class="primary" id="impYes">Add them</button><button id="impNo">Not now</button></div>`);
+  showInfo(`<span class="tag wp">Welcome to Scrapeline</span><h2>Bring your stuff over?</h2><p>${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]} from your other app.</p><div class="btnrow"><button class="primary" id="impYes">Add them</button><button id="impNo">Not now</button></div>`);
   $('impNo').onclick = () => { $('info').hidden = true; };
   $('impYes').onclick = async () => {
     wps.push(...newW); saveWps();
