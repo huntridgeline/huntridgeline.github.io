@@ -287,3 +287,6 @@ details.news .linkbtn{display:inline-block;margin-top:4px}
 .sw.dep{background:repeating-linear-gradient(0deg,#0d3b5c 0 3px,#fff 3px 4px)}
 body.fish .pin.hunt-pin{display:none}
 body:not(.fish) .pin.fish-pin{display:none}
+#info ol.steps{margin:.4em 0 .7em 1.25em;padding:0}
+#info ol.steps li{margin:.25em 0}
+#info textarea{box-sizing:border-box;background:#0e1712;color:#f6efe2;border:1px solid #3a4a40;border-radius:8px;padding:8px;font:12px/1.35 ui-monospace,monospace;word-break:break-all}

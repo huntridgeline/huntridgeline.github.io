@@ -339,7 +339,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 53;
+const APP_VERSION = 54;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1646,18 +1646,46 @@ async function goMove() {
   store.set('movedAt', Date.now());
   location.href = link;
 }
+// iPhone keeps every home-screen app's storage apart (and apart from Safari), so a link can land
+// in the wrong place. Copy & paste crosses between them, so that is the main way to move.
+const moveCode = () => moveLink().then(r => 'Scrapeline move code (paste it in the new app: Pins, then Paste from old app)\n' + r.link.split('#')[1]);
+function showCode(text) {
+  showInfo(`<h2>Copy this code</h2><p>Your phone would not let the app copy it. Press and hold in the box, tap <b>Select All</b>, then <b>Copy</b>.</p><textarea id="mvCode" readonly rows="5" style="width:100%">${esc(text)}</textarea>`);
+  const t = $('mvCode'); t.focus(); t.select();
+}
+async function copyMove() {
+  const textP = moveCode();
+  try {
+    if (window.ClipboardItem && navigator.clipboard?.write) await navigator.clipboard.write([new ClipboardItem({'text/plain': textP.then(t => new Blob([t], {type: 'text/plain'}))})]);
+    else await navigator.clipboard.writeText(await textP);
+  } catch { return showCode(await textP); }
+  store.set('movedAt', Date.now());
+  showInfo(`<span class="tag wp">Copied</span><h2>Now paste it in the new app</h2><ol class="steps"><li>Open <b>scrapeline.github.io</b> in Safari and add it to your home screen (Share, then Add to Home Screen), if you have not yet.</li><li>Open the new <b>Scrapeline</b> app from your home screen.</li><li>Tap <b>Pins</b>, then <b>Paste from old app</b>.</li></ol><p class="note">Keep this old app until you see your pins in the new one.</p>`);
+}
 if (isOldHome) {
   $('moveBtn').hidden = false;
-  $('moveBtn').textContent = 'Move my pins, tracks & settings to scrapeline.github.io';
-  $('moveBtn').onclick = goMove;
+  $('moveBtn').textContent = 'Copy my stuff for the new app';
+  $('moveBtn').onclick = copyMove;
   // tell everyone once per visit (less often after they have moved)
   const moved = store.get('movedAt', 0);
   if (!location.hash && Date.now() - moved > 7 * 864e5) setTimeout(() => {
     if (!$('info').hidden) return;
-    showInfo(`<span class="tag wp">New address</span><h2>Scrapeline has moved</h2><p>The app now lives at <b>scrapeline.github.io</b>. Tap below to bring your pins, tracks, settings and looked-up landowners with you. Then add the new one to your home screen and delete this one.</p><p class="note">This address keeps working for now, so nothing is lost.</p><div class="btnrow"><button class="primary" id="mvYes">Move my stuff</button><button id="mvNo">Later</button></div>`);
-    $('mvYes').onclick = goMove;
+    showInfo(`<span class="tag wp">New address</span><h2>Scrapeline has moved</h2><p>The app now lives at <b>scrapeline.github.io</b>. Bring your pins, tracks, settings and looked-up landowners with you:</p><ol class="steps"><li>Tap <b>Copy my stuff</b>.</li><li>Open the new Scrapeline app (add it to your home screen first).</li><li>Tap <b>Pins</b>, then <b>Paste from old app</b>.</li></ol><p class="note">This address keeps working for now, so nothing is lost.</p><div class="btnrow"><button class="primary" id="mvYes">Copy my stuff</button><button id="mvLink">Open by link</button><button id="mvNo">Later</button></div>`);
+    $('mvYes').onclick = copyMove;
+    $('mvLink').onclick = goMove;
     $('mvNo').onclick = () => { $('info').hidden = true; };
   }, 1500);
+} else {
+  $('pasteBtn').hidden = false;
+  const takeCode = text => { const m = String(text || '').match(/(import|move)=([A-Za-z0-9_-]{20,})/); if (!m) return false; offerImport(m[2], m[1] === 'move'); return true; };
+  const pasteBox = () => {
+    showInfo(`<h2>Paste your move code</h2><p>Press and hold in the box and tap <b>Paste</b>.</p><textarea id="pasteArea" rows="5" style="width:100%"></textarea><div class="btnrow"><button class="primary" id="pasteGo">Bring it over</button></div>`);
+    $('pasteGo').onclick = () => { if (!takeCode($('pasteArea').value)) toast('That is not a move code. Copy it again in the old app.'); };
+  };
+  $('pasteBtn').onclick = async () => {
+    try { const t = await navigator.clipboard.readText(); if (takeCode(t)) return; toast('No move code copied yet. Tap Copy my stuff in the old app first.'); }
+    catch { pasteBox(); }
+  };
 }
 async function offerImport(code, zipped) {
   let d; try { d = JSON.parse(zipped ? await gz(b64uBytes(code), true) : unb64u(code)); } catch { return toast('That move link did not work'); }
