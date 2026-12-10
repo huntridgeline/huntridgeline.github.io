@@ -339,7 +339,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 56;
+const APP_VERSION = 57;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1131,7 +1131,7 @@ const words = q => q.toUpperCase().replace(/[^A-Z0-9 &'-]/g, ' ').split(/\s+/).f
 const matchesAll = (text, ws) => { const t = String(text || '').toUpperCase(); return ws.every(w => t.includes(w)); };
 const sqlLike = w => `UPPER(%F) LIKE '%${w.replace(/'/g, "''")}%'`;
 let countyReady = Promise.resolve();
-async function searchOwners(q) {
+async function searchOwners(q, onPart) {
   await countyReady;
   const ws = words(q); if (!ws.length) return [];
   const key = ws.slice().sort((a, b) => b.length - a.length)[0]; // longest word, usually the last name
@@ -1162,13 +1162,20 @@ async function searchOwners(q) {
       return (await arcQuery(u, ps)).map(f => ({props: f.properties, geom: f.geometry, src: 'NY State parcels'}));
     })());
   }
-  const settled = await Promise.allSettled(jobs);
-  let out = offline ? [] : settled.flatMap(r => r.status === 'fulfilled' ? r.value : []);
-  if (!out.length) out = savedParcels.map(f => ({props: f.properties, geom: f.geometry, src: 'saved offline area'}));
-  const seen = new Set();
-  return out.filter(r => r.geom && matchesAll(ownerOf(r.props) || Object.values(r.props).join(' '), ws))
-    .filter(r => { const k = ownerOf(r.props) + '|' + JSON.stringify(r.geom.coordinates[0][0]); return !seen.has(k) && seen.add(k); })
-    .slice(0, 30);
+  // the county servers answer in about a second, the statewide one can take 10+:
+  // onPart gets the list so far (same order and rules as the final list) each time a source answers
+  const parts = jobs.map(() => null);
+  const combine = final => {
+    let out = offline ? [] : parts.flatMap(x => x || []);
+    if (final && !out.length) out = savedParcels.map(f => ({props: f.properties, geom: f.geometry, src: 'saved offline area'}));
+    const seen = new Set();
+    return out.filter(r => r.geom && matchesAll(ownerOf(r.props) || Object.values(r.props).join(' '), ws))
+      .filter(r => { const k = ownerOf(r.props) + '|' + JSON.stringify(r.geom.coordinates[0][0]); return !seen.has(k) && seen.add(k); })
+      .slice(0, 30);
+  };
+  jobs.forEach((j, i) => j.then(v => { parts[i] = v; if (onPart && parts.some(x => x == null)) onPart(combine(false)); }, () => { parts[i] = []; }));
+  await Promise.allSettled(jobs);
+  return combine(true);
 }
 function bboxOf(geom) {
   let w = 180, s = 90, e = -180, n = -90;
@@ -1184,8 +1191,8 @@ function openParcel(r) {
   showInfo(`<h2>${esc(ownerOf(r.props) || 'Property')}</h2>` + parcelHtml(r.props, acresFor(r.props, r.geom)) +
     `<p class="note">From ${esc(r.src)} records</p>`);
 }
-let lastResults = [];
-function showResults(owners, places) {
+let lastResults = [], searchSeq = 0;
+function showResults(owners, places, more) {
   lastResults = owners;
   const rows = [];
   if (owners.length) rows.push('<li class="rh">Landowners</li>', ...owners.map((r, k) => {
@@ -1194,6 +1201,7 @@ function showResults(owners, places) {
     return `<li><button type="button" data-o="${k}"><b>${esc(ownerOf(p) || 'Owner')}</b><small>${esc([where, ac ? (+ac).toFixed(1) + ' ac' : ''].filter(Boolean).join(' · '))}</small></button></li>`;
   }));
   if (places.length) rows.push('<li class="rh">Places</li>', ...places.map((pl, k) => `<li><button type="button" data-p="${k}"><b>${esc(pl.display_name.split(',')[0])}</b><small>${esc(pl.display_name.split(',').slice(1, 3).join(','))}</small></button></li>`));
+  if (more) rows.push('<li class="rh">Still searching the rest of New York…</li>');
   if (!rows.length) rows.push('<li class="rh">No landowners or places found. Owner search covers Saratoga and Washington counties and NY State parcel data.</li>');
   $('results').innerHTML = rows.join(''); $('results').hidden = false;
   $('results').onclick = ev => {
@@ -1210,10 +1218,13 @@ $('searchForm').onsubmit = async e => {
   const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
   if (m) { $('results').hidden = true; map.flyTo({center: [+m[2], +m[1]], zoom: 15}); return; }
   $('results').innerHTML = '<li class="rh">Searching landowners and places…</li>'; $('results').hidden = false;
-  const [owners, places] = await Promise.all([
-    searchOwners(q).catch(() => []),
-    fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=4&countrycodes=us&viewbox=-74.2,43.6,-73.2,42.8&q=${encodeURIComponent(q)}`).then(r => r.json()).catch(() => [])
-  ]);
+  const seq = ++searchSeq; let places = [];
+  const placesP = fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=4&countrycodes=us&viewbox=-74.2,43.6,-73.2,42.8&q=${encodeURIComponent(q)}`).then(r => r.json()).catch(() => []);
+  placesP.then(pl => { places = pl; });
+  // show county owners as soon as they come in; if the list was closed or a result picked meanwhile, leave it closed
+  const owners = await searchOwners(q, part => { if (seq === searchSeq && !$('results').hidden && part.length) showResults(part, places, true); }).catch(() => []);
+  places = await placesP;
+  if (seq !== searchSeq || $('results').hidden) return;
   showResults(owners, places);
 };
 $('searchInput').addEventListener('input', () => { if (!$('searchInput').value) $('results').hidden = true; });
