@@ -1,7 +1,7 @@
 // Keeps the app working with weak or no signal.
 // App files: network first so updates arrive, cached copy when offline.
 // Map pieces (imagery, elevation, state land): served from saved offline areas when present.
-const CACHE = 'ridgeline-app-v52';
+const CACHE = 'ridgeline-app-v53';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/maplibre-contour.min.js', 'icons/apple-touch-icon.png', 'icons/icon-192.png'];
 const normKey = u => u.replace(/([?&]bbox=)([^&]+)/, (m, k, v) => k + decodeURIComponent(v).split(',').map(n => Math.round(+n)).join(','));

@@ -339,7 +339,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 52;
+const APP_VERSION = 53;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 function renderStatus() {
@@ -1606,31 +1606,78 @@ function offerSharedPin(sp) {
 }
 function checkPinLink() {
   const sp = readPinLink(location.hash); if (sp) return offerSharedPin(sp);
-  const m = location.hash.match(/^#import=([A-Za-z0-9_-]+)/); if (m) offerImport(m[1]);
+  const m = location.hash.match(/^#(import|move)=([A-Za-z0-9_-]+)/); if (m) offerImport(m[2], m[1] === 'move');
 }
 
 /* ---------- moving to the new web address ---------- */
-// Pins live in the browser per web address, so the old address hands them to the new one inside a link.
-const NEW_HOME = 'https://huntridgeline.github.io/';
-if (location.hostname === 'bullytrades.github.io') $('moveBtn').hidden = false;
-$('moveBtn').onclick = () => {
-  const data = {wps, tracks};
-  let link = NEW_HOME + '#import=' + b64u(JSON.stringify(data));
-  if (link.length > 1500000) link = NEW_HOME + '#import=' + b64u(JSON.stringify({wps, tracks: []}));
+// Pins and settings live in the browser per web address, so the old address hands them to the
+// new one inside a link (in the #part, which never leaves the phone). Old links (#import=) still work.
+const NEW_HOME = 'https://scrapeline.github.io/';
+const OLD_HOSTS = ['bullytrades.github.io', 'huntridgeline.github.io'];
+const MOVE_KEYS = ['prefs', 'mode', 'view', 'parcel', 'zone', 'zoneManual', 'finder', 'chipsShown', 'compassAsked'];
+const isOldHome = OLD_HOSTS.includes(location.hostname);
+async function gz(str, back) {
+  const cs = back ? new DecompressionStream('gzip') : new CompressionStream('gzip');
+  const body = back ? new Blob([str]).stream() : new Blob([new TextEncoder().encode(str)]).stream();
+  const buf = await new Response(body.pipeThrough(cs)).arrayBuffer();
+  return back ? new TextDecoder().decode(buf) : new Uint8Array(buf);
+}
+const bytesB64u = u8 => { let b = ''; for (let i = 0; i < u8.length; i += 0x8000) b += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function seenAll() {
+  if (!('caches' in window)) return {};
+  try { const c = await caches.open(SEEN), out = {}; for (const r of await c.keys()) { const m = r.url.match(/ridgeline\.seen\/([-\d]+_[-\d]+)\.json$/); if (m) out[m[1]] = await (await c.match(r)).json(); } return out; } catch { return {}; }
+}
+async function moveLink() {
+  const settings = {}; for (const k of MOVE_KEYS) { const v = store.get(k, undefined); if (v !== undefined) settings[k] = v; }
+  const recording = store.get('recording', null);
+  const tries = [{wps, tracks, recording, settings, seen: await seenAll()}, {wps, tracks, recording, settings}, {wps, tracks: [], recording: null, settings}];
+  const canZ = 'CompressionStream' in window;
+  for (const d of tries) {
+    const json = JSON.stringify(d);
+    const link = canZ ? NEW_HOME + '#move=' + bytesB64u(await gz(json)) : NEW_HOME + '#import=' + b64u(json);
+    if (link.length < 1500000 || d === tries[tries.length - 1]) return {link, full: d === tries[0], noTracks: d === tries[2]};
+  }
+}
+async function goMove() {
+  toast('Packing your pins and settings…');
+  const {link, noTracks} = await moveLink();
+  if (noTracks) toast('Too many tracks to carry over: export them as GPX first');
+  store.set('movedAt', Date.now());
   location.href = link;
-};
-function offerImport(code) {
-  let d; try { d = JSON.parse(unb64u(code)); } catch { return toast('That move link did not work'); }
+}
+if (isOldHome) {
+  $('moveBtn').hidden = false;
+  $('moveBtn').textContent = 'Move my pins, tracks & settings to scrapeline.github.io';
+  $('moveBtn').onclick = goMove;
+  // tell everyone once per visit (less often after they have moved)
+  const moved = store.get('movedAt', 0);
+  if (!location.hash && Date.now() - moved > 7 * 864e5) setTimeout(() => {
+    if (!$('info').hidden) return;
+    showInfo(`<span class="tag wp">New address</span><h2>Scrapeline has moved</h2><p>The app now lives at <b>scrapeline.github.io</b>. Tap below to bring your pins, tracks, settings and looked-up landowners with you. Then add the new one to your home screen and delete this one.</p><p class="note">This address keeps working for now, so nothing is lost.</p><div class="btnrow"><button class="primary" id="mvYes">Move my stuff</button><button id="mvNo">Later</button></div>`);
+    $('mvYes').onclick = goMove;
+    $('mvNo').onclick = () => { $('info').hidden = true; };
+  }, 1500);
+}
+async function offerImport(code, zipped) {
+  let d; try { d = JSON.parse(zipped ? await gz(b64uBytes(code), true) : unb64u(code)); } catch { return toast('That move link did not work'); }
   history.replaceState(null, '', location.pathname + location.search);
   const newW = (d.wps || []).filter(w => isFinite(w.lat) && isFinite(w.lng) && !wps.some(x => x.id === w.id || (Math.abs(x.lat - w.lat) < 1e-6 && Math.abs(x.lng - w.lng) < 1e-6)));
   const newT = (d.tracks || []).filter(t => Array.isArray(t.pts) && !tracks.some(x => x.id === t.id));
-  if (!newW.length && !newT.length) return toast('Your pins and tracks are already here');
-  showInfo(`<span class="tag wp">Welcome to the new address</span><h2>Bring your stuff over?</h2><p>${newW.length} pin${newW.length === 1 ? '' : 's'} and ${newT.length} track${newT.length === 1 ? '' : 's'} from the old address.</p><div class="btnrow"><button class="primary" id="impYes">Add them</button><button id="impNo">Not now</button></div>`);
+  const hasSet = d.settings && Object.keys(d.settings).length, seenN = d.seen ? Object.keys(d.seen).length : 0;
+  if (!newW.length && !newT.length && !hasSet && !seenN) return toast('Your pins and tracks are already here');
+  const bits = [`${newW.length} pin${newW.length === 1 ? '' : 's'}`, `${newT.length} track${newT.length === 1 ? '' : 's'}`];
+  if (hasSet) bits.push('your map settings'); if (seenN) bits.push('landowners you looked up');
+  showInfo(`<span class="tag wp">Welcome to Scrapeline</span><h2>Bring your stuff over?</h2><p>${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]} from the old address.</p><div class="btnrow"><button class="primary" id="impYes">Add them</button><button id="impNo">Not now</button></div>`);
   $('impNo').onclick = () => { $('info').hidden = true; };
-  $('impYes').onclick = () => {
+  $('impYes').onclick = async () => {
     wps.push(...newW); saveWps();
-    tracks.push(...newT); store.set('tracks', tracks); drawTracks(); renderRec();
+    tracks.push(...newT); store.set('tracks', tracks);
+    if (d.recording && !store.get('recording', null)) store.set('recording', d.recording);
+    if (hasSet) for (const k of MOVE_KEYS) if (k in d.settings) store.set(k, d.settings[k]);
+    if (seenN && 'caches' in window) try { const c = await caches.open(SEEN); for (const [k, v] of Object.entries(d.seen)) await c.put(`https://ridgeline.seen/${k}.json`, new Response(JSON.stringify(v), {headers: {'Content-Type': 'application/json'}})); } catch {}
     $('info').hidden = true; toast(`Added ${newW.length} pins and ${newT.length} tracks`);
+    setTimeout(() => location.reload(), 1200);   // reload so the moved settings take effect
   };
 }
 window.addEventListener('hashchange', checkPinLink);
