@@ -301,6 +301,7 @@ body:not(.fish) .pin.fish-pin{display:none}
 .permlist .permdot{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid rgba(0,0,0,.35)}
 .permlist .grow{flex:1}.permlist small{display:block;color:var(--mute)}
 .permlist .linkbtn{flex:none}
-.sw.hpub{background:#2e7d32;border-radius:50%;width:14px;margin:0 4px}
-.huntok{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(46,125,50,.22);border:1px solid #2e7d32}
+.sw.hpub{background:#ffd23f;border:2px solid #1c2a12;border-radius:50%;width:14px;margin:0 4px}
+.huntok{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(255,210,63,.14);border:1px solid #ffd23f}
 .huntcheck{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(224,138,0,.18);border:1px solid #e08a00}
+.tag.pubhunt{background:#ffd23f;color:#1c2a12}

@@ -354,12 +354,15 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 61;
+const APP_VERSION = 62;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
+let pubLots = null, pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
 function renderStatus() {
   $('srcStatus').innerHTML = COUNTY_SERVICES.map(c => `<li><b>${esc(c.name)} parcels:</b> ${esc(c.status)}${c.qlayer != null ? ` · name search: layer ${c.qlayer}, fields ${esc((c.ownerFields || []).join(', ') || 'all')}` : ''}</li>`).join('') +
-    `<li><b>NY State parcels:</b> ${esc(nysStatus)}</li><li>App version ${APP_VERSION}</li>`;
+    `<li><b>NY State parcels:</b> ${esc(nysStatus)}</li>` +
+    `<li><b>Public hunting land icons:</b> ${pubLots ? pubLots.length.toLocaleString() + ' DEC parking areas built in' : 'loading'} · live DEC land lookup: ${esc(pubStatus)}</li>` +
+    `<li>App version ${APP_VERSION}</li>`;
 }
 // Does an ArcGIS export image actually contain drawn lines? (A blank transparent PNG means "no".)
 async function hasInk(url) {
@@ -872,18 +875,27 @@ function addPubIcons() {
   const icon = (id, bg) => {
     if (map.hasImage(id)) return;
     const S = 60, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d');
-    g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 3, 0, 7); g.fillStyle = bg; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
-    // a pine tree
-    g.save(); g.translate(4, 4); g.fillStyle = '#fff'; g.beginPath();
-    g.moveTo(26, 9); g.lineTo(36, 22); g.lineTo(31, 22); g.lineTo(39, 33); g.lineTo(13, 33); g.lineTo(21, 22); g.lineTo(16, 22); g.closePath(); g.fill();
-    g.fillRect(23.5, 33, 5, 8); g.restore();
+    g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 3, 0, 7); g.fillStyle = '#ffd23f'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#1c2a12'; g.stroke();
+    g.save(); g.translate(4, 4); g.fillStyle = '#1c2a12'; g.beginPath();
+    if (bg === 'tree') {   // a pine tree: hunting allowed
+      g.moveTo(26, 9); g.lineTo(36, 22); g.lineTo(31, 22); g.lineTo(39, 33); g.lineTo(13, 33); g.lineTo(21, 22); g.lineTo(16, 22); g.closePath(); g.fill();
+      g.fillRect(23.5, 33, 5, 8);
+    } else { g.fillRect(23, 10, 6, 21); g.arc(26, 38, 3.6, 0, 7); g.fill(); }   // "!": check the rules
+    g.restore();
     map.addImage(id, g.getImageData(0, 0, S, S), {pixelRatio: 2});
   };
-  icon('ph-ok', '#2e7d32'); icon('ph-check', '#e08a00');
+  icon('ph-ok', 'tree'); icon('ph-check', 'bang');
+}
+// DEC parking areas at state land, built into the app (data/publand.json from tools/build_publand.py): always there, even with no service
+function loadPubLots() {
+  return pubLotsP ||= fetch(`data/publand.json?v=${APP_VERSION}`).then(r => r.json()).then(j => { pubLots = j; drawPub(); renderStatus(); })
+    .catch(() => { pubLotsP = null; });
 }
 function drawPub() {
   const src = map.getSource('pubHunt'); if (!src) return;
-  const fc = {type: 'FeatureCollection', features: pubStore.pts.map(p => ({type: 'Feature', geometry: {type: 'Point', coordinates: p.c}, properties: {k: p.k, n: p.n}}))};
+  const fc = {type: 'FeatureCollection', features: [
+    ...(pubLots || []).map(p => ({type: 'Feature', geometry: {type: 'Point', coordinates: p.c}, properties: {k: p.k, n: p.n, t: 'lot', h: p.h ? 1 : 0}})),
+    ...pubStore.pts.map(p => ({type: 'Feature', geometry: {type: 'Point', coordinates: p.c}, properties: {k: p.k, n: p.n, t: 'land'}}))]};
   src.setData(fc); setTimeout(() => src.setData(fc), 400);   // MapLibre 4.7 can skip the first change until the map moves
 }
 async function loadPub() {
@@ -899,7 +911,7 @@ async function loadPub() {
     for (const [key, x, y] of cells.slice(0, 6)) {
       const q = new URLSearchParams({where: '1=1', geometry: JSON.stringify({xmin: x * PUB_CELL, ymin: y * PUB_CELL, xmax: (x + 1) * PUB_CELL, ymax: (y + 1) * PUB_CELL, spatialReference: {wkid: 4326}}),
         geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', outSR: '4326', returnGeometry: 'true', maxAllowableOffset: '0.0004'});
-      let feats; try { feats = await arcQuery(`${NYS_DEC}/2`, q); } catch { continue; }   // try this square again next time
+      let feats; try { feats = await arcQuery(`${NYS_DEC}/2`, q); } catch (err) { pubStatus = `couldn't reach DEC (${String(err?.message || err).slice(0, 60)})`; renderStatus(); continue; }   // try this square again next time
       for (const f of feats) {
         const k = huntClass(f.properties), c = k && labelPt(f.geometry); if (!c) continue;
         const a = f.properties || {}, n = pick(a, /facility/i, /^name$/i, /unit_?name/i, /name/i) || 'State land';
@@ -909,7 +921,8 @@ async function loadPub() {
       pubStore.cells[key] = now;
     }
     if (pubStore.pts.length > 4000) pubStore.pts.splice(0, pubStore.pts.length - 4000);
-    store.set('pubHunt', pubStore); drawPub();
+    if (!/couldn't/.test(pubStatus) || Object.keys(pubStore.cells).length) pubStatus = `working · ${pubStore.pts.length} state lands seen`;
+    store.set('pubHunt', pubStore); drawPub(); renderStatus();
   } finally { pubBusy = false; }
 }
 let pubTimer; map.on('moveend', () => { clearTimeout(pubTimer); pubTimer = setTimeout(loadPub, 600); });
@@ -948,6 +961,10 @@ async function identify(e) {
       } catch {}
     }
   }
+  const pubHit = mode !== 'fish' && map.getLayer('pubhunt-pt') ? map.queryRenderedFeatures([[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], {layers: ['pubhunt-pt']})[0] : null;
+  if (pubHit) { const q = pubHit.properties;
+    parts.push(`<span class="tag pubhunt">Public hunting land</span><h2>${esc(q.n)}</h2>` + huntLine(q.k) +
+      (q.t === 'lot' ? `<p class="note">🅿️ ${q.h ? 'DEC <b>designated hunter parking</b> area' : 'DEC parking area'} for this state land.</p>` : '')); }
   if (!parcel) { const pm = permAt(ll); if (pm) parcel = {props: pm.props || {OWNER: pm.owner}, geom: pm.geom, full: true}; }  // saved permission, works with no service
   if (parcel) {
     const p = parcel.props, ac = pick(p, /^ll_gisacre$/i, /gis_?acre/i, /deeded_?acre/i, /acre/i) || (acresOf(parcel.geom)?.toFixed(1) ?? '');
@@ -2808,7 +2825,7 @@ function startup() {
   if (started || !(map.style && map.style._loaded && map.getSource('arcParcels'))) return; started = true;
   setupParcels(); drawMarkers(); renderStatus(); fetchWind(true); fetchWx(true);
   drawTracks(); renderRec(); drawPerms(); permReminder();
-  addPubIcons(); drawPub(); loadPub();
+  addPubIcons(); drawPub(); loadPubLots(); loadPub();
   if (rec && !rec.paused) { keepAwake(true); startWatch(); toast('Still recording your track'); }
   loadSavedParcels().then(() => { renderOff(); if (offline) setOffline(true); });
   countyReady = Promise.all(COUNTY_SERVICES.map(discoverCounty));
