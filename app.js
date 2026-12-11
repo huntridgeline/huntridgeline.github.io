@@ -129,6 +129,7 @@ const map = new maplibregl.Map({
       tracks: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       perms: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       pubHunt: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
+      stateLand: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       acc: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       rec: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
       recStart: {type:'geojson', data:{type:'FeatureCollection', features:[]}},
@@ -205,6 +206,10 @@ const map = new maplibregl.Map({
         'text-field':['step',['zoom'],'',9,['get','label']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.4], 'text-anchor':'top', 'text-optional':true},
         paint:{'text-color':'#e1f5fe', 'text-halo-color':'#01579b', 'text-halo-width':1.5}},
       // huntable public land (Hunt mode): green tree = hunting allowed, amber = check the rules
+      // state forest / DEC land from the Saratoga & Washington tax maps, shaded yellow (Hunt mode)
+      {id:'stateland-fill', type:'fill', source:'stateLand', paint:{'fill-color':'#ffd23f', 'fill-opacity':['interpolate',['linear'],['zoom'],9,0.4,15,0.32]}},
+      {id:'stateland-case', type:'line', source:'stateLand', layout:{'line-join':'round'}, paint:{'line-color':'#1c2a12', 'line-opacity':0.6, 'line-width':['interpolate',['linear'],['zoom'],9,2,14,7]}},
+      {id:'stateland-line', type:'line', source:'stateLand', layout:{'line-join':'round'}, paint:{'line-color':'#ffd23f', 'line-width':['interpolate',['linear'],['zoom'],9,1,14,4]}},
       {id:'pubhunt-pt', type:'symbol', source:'pubHunt', minzoom:9, layout:{'icon-image':['match',['get','k'],'ok','ph-ok','ph-check'], 'icon-allow-overlap':false, 'icon-padding':2,
         'symbol-sort-key':['match',['get','k'],'ok',0,1],
         'text-field':['step',['zoom'],'',11.5,['get','n']], 'text-size':11, 'text-font':['Open Sans Semibold'], 'text-offset':[0,1.5], 'text-anchor':'top', 'text-optional':true, 'text-max-width':9},
@@ -255,7 +260,7 @@ function applyLayers() {
   vis('fish-access', fish && prefs.facc); vis('water-pt', fish && prefs.waters); vis('ice-pt', fish && prefs.ice); vis('fish-pts', fish && prefs.fpts); vis('gauge-pt', fish && prefs.gauges);
   vis('wmu', prefs.wmu && !fish);
   ['perm-fill','perm-line','perm-label'].forEach(l => vis(l, !fish));
-  vis('pubhunt-pt', !fish && prefs.hpub);
+  vis('pubhunt-pt', !fish && prefs.hpub); vis('stateland-fill', !fish && prefs.hpub); vis('stateland-line', !fish && prefs.hpub); vis('stateland-case', !fish && prefs.hpub);
   syncDepth();
   vis('slope', prefs.slope); vis('contour-line', prefs.con); vis('contour-label', prefs.con);
   vis('topo-con', base === 'topo' && !prefs.con); vis('topo-con-label', base === 'topo' && !prefs.con);
@@ -354,14 +359,14 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 62;
+const APP_VERSION = 63;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
-let pubLots = null, pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
+let pubLots = null, pubParcels = null, stateLand = [], pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
 function renderStatus() {
   $('srcStatus').innerHTML = COUNTY_SERVICES.map(c => `<li><b>${esc(c.name)} parcels:</b> ${esc(c.status)}${c.qlayer != null ? ` · name search: layer ${c.qlayer}, fields ${esc((c.ownerFields || []).join(', ') || 'all')}` : ''}</li>`).join('') +
     `<li><b>NY State parcels:</b> ${esc(nysStatus)}</li>` +
-    `<li><b>Public hunting land icons:</b> ${pubLots ? pubLots.length.toLocaleString() + ' DEC parking areas built in' : 'loading'} · live DEC land lookup: ${esc(pubStatus)}</li>` +
+    `<li><b>Public hunting land icons:</b> ${pubLots ? pubLots.length.toLocaleString() + ' DEC parking areas + ' + (pubParcels || []).length + ' state-land spots from the county tax maps built in' : 'loading'} · live DEC land lookup: ${esc(pubStatus)}</li>` +
     `<li>App version ${APP_VERSION}</li>`;
 }
 // Does an ArcGIS export image actually contain drawn lines? (A blank transparent PNG means "no".)
@@ -689,8 +694,43 @@ async function placeOf(ll) {
 }
 
 /* ---------- tap the land: who owns it? ---------- */
+// Who owns it, from the county tax roll: state forest / DEC land (huntable), other state land, other government, or private.
+// Same rules as tools/build_stateparcels.py.
+const ST_OWN = /state of n(ew )?y|new york state|people of (the )?state|\bny state|^n\.? ?y\.? ?s\b|encon|dept of env|environmental cons/i;
+const ST_NOT = /electric|\bgas\b|thru?way|thurway|\bdot\b|dept of trans|canal|retardation|mental|nysarc|\budc\b|correction|power auth|dormitory|univ|suny/i;
+const ST_DEC = /encon|\bdec\b|dept of env|environmental cons/i;
+const GOV_OWN = /\b(usa|united states|national park|county of|town of|village of|city of)\b|\bcounty\b/i;
+function landKind(p) {
+  const own = String(ownerOf(p) || '').trim(), code = String(pick(p, /prp_?cls_?code/i, /prop_?class_?code/i, /^prop_?class$/i) || '').slice(0, 3);
+  const state = ST_OWN.test(own);
+  if (/^9(3[0-2]|4[01])$/.test(code) && !(GOV_OWN.test(own) && !state)) return 'forest';
+  if (code === '942') return 'county';
+  if (state && /electric|\bgas\b/i.test(own)) return 'private';
+  if (state && !ST_NOT.test(own)) {
+    const zip = String(pick(p, /mail_?zip/i) || ''), mail = String(pick(p, /mail_?1?_?addr/i) || '');
+    const dec = ST_DEC.test(own) || /^1223[23]/.test(zip) || /625\s+broadway|50\s+wolf/i.test(mail);
+    if (dec && /^(3|9|120)/.test(code)) return 'dec';
+    return 'state';
+  }
+  if (state) return 'state';
+  if (GOV_OWN.test(own)) return 'gov';
+  return 'private';
+}
+function landTag(p) {
+  const k = landKind(p);
+  if (k === 'forest') return `<span class="tag pubhunt">Public hunting land · State forest</span>` + huntLine('ok');
+  if (k === 'dec') return `<span class="tag pubhunt">Public hunting land · NYS DEC</span>` +
+    '<p class="huntok">🦌 <b>DEC state land.</b> The tax roll shows the Department of Environmental Conservation owns it. DEC land like this is open to hunting during open seasons unless signs say otherwise. Look for yellow DEC boundary signs and follow posted rules.</p>';
+  if (k === 'county') return `<span class="tag pubcheck">County forest</span>` +
+    '<p class="huntcheck">⚠️ <b>County reforestation land.</b> Many county forests allow hunting, some need a permit. Check with the county first.</p>';
+  if (k === 'state') return `<span class="tag pubcheck">State land</span>` +
+    '<p class="huntcheck">⚠️ <b>Owned by New York State</b>, but not marked as DEC hunting land in the tax roll. It may be a road, canal, park or other state property. Only hunt it if you see DEC signs or the DEC page says it is open.</p>';
+  if (k === 'gov') return `<span class="tag pubcheck">Government land</span>` +
+    '<p class="note">Owned by a town, county or federal agency. Hunting is not allowed unless that owner says so.</p>';
+  return `<span class="tag priv">Private parcel</span>`;
+}
 function parcelHtml(p, ac) {
-  return `<span class="tag priv">Private parcel</span>` + kv([
+  return landTag(p) + kv([
     ['Owner', ownerOf(p) || 'Not in this dataset'],
     ['Mailing', [pick(p, /mail_?addr/i, /mailadd/i), pick(p, /mail_?city/i), pick(p, /mail_?state/i)].filter(Boolean).join(', ')],
     ['Site address', pick(p, /^parcel_?addr/i, /^address$/i, /site_?addr/i, /situs/i, /^loc(ation)?$/i, /headline/i)],
@@ -888,13 +928,19 @@ function addPubIcons() {
 }
 // DEC parking areas at state land, built into the app (data/publand.json from tools/build_publand.py): always there, even with no service
 function loadPubLots() {
-  return pubLotsP ||= fetch(`data/publand.json?v=${APP_VERSION}`).then(r => r.json()).then(j => { pubLots = j; drawPub(); renderStatus(); })
+  return pubLotsP ||= Promise.all(['publand.json', 'stateparcels.json', 'stateland.geojson'].map(f => fetch(`data/${f}?v=${APP_VERSION}`).then(r => r.json()).catch(() => null)))
+    .then(([a, b, c]) => {
+      pubLots = a || []; pubParcels = b || []; stateLand = c?.features || [];
+      if (c) { const src = map.getSource('stateLand'); src?.setData(c); setTimeout(() => src?.setData(c), 400); }
+      if (!a) throw 0; drawPub(); renderStatus();
+    })
     .catch(() => { pubLotsP = null; });
 }
 function drawPub() {
   const src = map.getSource('pubHunt'); if (!src) return;
   const fc = {type: 'FeatureCollection', features: [
     ...(pubLots || []).map(p => ({type: 'Feature', geometry: {type: 'Point', coordinates: p.c}, properties: {k: p.k, n: p.n, t: 'lot', h: p.h ? 1 : 0}})),
+    ...(pubParcels || []).map(p => ({type: 'Feature', geometry: {type: 'Point', coordinates: p.c}, properties: {k: p.k, n: p.n, t: 'parcel', a: p.a || 0}})),
     ...pubStore.pts.map(p => ({type: 'Feature', geometry: {type: 'Point', coordinates: p.c}, properties: {k: p.k, n: p.n, t: 'land'}}))]};
   src.setData(fc); setTimeout(() => src.setData(fc), 400);   // MapLibre 4.7 can skip the first change until the map moves
 }
@@ -962,9 +1008,13 @@ async function identify(e) {
     }
   }
   const pubHit = mode !== 'fish' && map.getLayer('pubhunt-pt') ? map.queryRenderedFeatures([[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], {layers: ['pubhunt-pt']})[0] : null;
-  if (pubHit) { const q = pubHit.properties;
+  if (pubHit && !(pubHit.properties.t === 'parcel' && parcel)) { const q = pubHit.properties;
     parts.push(`<span class="tag pubhunt">Public hunting land</span><h2>${esc(q.n)}</h2>` + huntLine(q.k) +
+      (q.t === 'parcel' ? `<p class="note">From the county tax map${q.a ? ` · about ${Number(q.a).toLocaleString()} acres of state land here` : ''}.</p>` : '') +
       (q.t === 'lot' ? `<p class="note">🅿️ ${q.h ? 'DEC <b>designated hunter parking</b> area' : 'DEC parking area'} for this state land.</p>` : '')); }
+  if (!parcel && !pubHit && mode !== 'fish') { const sl = stateLand.find(f => inGeom([ll.lng, ll.lat], f.geometry));   // no service: still say it's state land
+    if (sl) parts.push(`<span class="tag pubhunt">Public hunting land</span><h2>${esc(sl.properties.n)}</h2>` + huntLine('ok') +
+      `<p class="note">From the county tax map · about ${Number(sl.properties.a).toLocaleString()} acres of state land here.</p>`); }
   if (!parcel) { const pm = permAt(ll); if (pm) parcel = {props: pm.props || {OWNER: pm.owner}, geom: pm.geom, full: true}; }  // saved permission, works with no service
   if (parcel) {
     const p = parcel.props, ac = pick(p, /^ll_gisacre$/i, /gis_?acre/i, /deeded_?acre/i, /acre/i) || (acresOf(parcel.geom)?.toFixed(1) ?? '');

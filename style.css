@@ -305,3 +305,4 @@ body:not(.fish) .pin.fish-pin{display:none}
 .huntok{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(255,210,63,.14);border:1px solid #ffd23f}
 .huntcheck{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(224,138,0,.18);border:1px solid #e08a00}
 .tag.pubhunt{background:#ffd23f;color:#1c2a12}
+.tag.pubcheck{background:#e08a00;color:#1a0d03}
