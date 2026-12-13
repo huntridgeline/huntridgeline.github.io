@@ -106,7 +106,7 @@ h3{margin:18px 0 8px;font-size:13px;color:var(--mute);font-weight:600}
 .toast{position:fixed;z-index:30;left:50%;bottom:90px;transform:translate(-50%,20px);background:#0b120e;border:1px solid var(--line);padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 
-.pin{width:36px;height:44px;cursor:pointer;filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}
+.pin{width:calc(36px * var(--pin,1));height:calc(44px * var(--pin,1));cursor:pointer;filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}
 .pin svg{width:100%;height:100%}
 .me{width:18px;height:18px;border-radius:50%;background:#2e8bff;border:3px solid #fff;box-shadow:0 0 0 8px rgba(46,139,255,.25)}
 .maplibregl-ctrl-attrib{font-size:11px}
@@ -149,7 +149,7 @@ h3{margin:18px 0 8px;font-size:13px;color:var(--mute);font-weight:600}
 .pbar{display:flex;gap:2px}.pbar i{flex:1;height:7px;border-radius:2px}.pbar i.ok{background:#2fbf5f}.pbar i.no{background:#c94040}
 .pends{display:flex;justify-content:space-between;color:var(--mute)}.pends small{font-size:11px}
 .note.tip{border-left:3px solid #d9a227;padding-left:8px}
-.pin{position:relative}.wdot{position:absolute;top:-2px;right:-2px;width:13px;height:13px;border-radius:50%;border:2px solid #fff}
+.pin{position:relative}.wdot{position:absolute;top:-2px;right:-2px;width:calc(13px * var(--pin,1));height:calc(13px * var(--pin,1));border-radius:50%;border:2px solid #fff}
 .wdot.good{background:#2fbf5f}.wdot.bad{background:#e03b3b}
 .winds{border:1px solid var(--line);border-radius:12px;padding:8px 10px 10px;margin:0}
 .winds legend{font-size:14px;color:var(--ink);padding:0 4px}.winds legend small{color:var(--mute)}

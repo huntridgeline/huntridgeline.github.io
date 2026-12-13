@@ -359,7 +359,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 64;
+const APP_VERSION = 65;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 let pubLots = null, pubParcels = null, stateLand = [], pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
@@ -2894,6 +2894,9 @@ function startup() {
 }
 map.on('style.load', startup);
 map.on('styledata', startup);
+// pins get smaller as you zoom out (full size from zoom 14 in, about half size at county view)
+const pinSize = () => document.documentElement.style.setProperty('--pin', Math.max(0.45, Math.min(1, 0.45 + (map.getZoom() - 9) * 0.11)).toFixed(2));
+map.on('zoom', pinSize); pinSize();
 map.on('load', startup);
 startup();
 setTimeout(startup, 500);
