@@ -359,7 +359,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 66;
+const APP_VERSION = 67;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 let pubLots = null, pubParcels = null, stateLand = [], pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
@@ -1254,18 +1254,61 @@ const markers = new Map();
 let movingId = null, moveTimer;   // pins are locked in place; only the one picked with "Move pin" can be dragged
 function lockPins() { clearTimeout(moveTimer); if (movingId) { movingId = null; drawMarkers(); } }
 const saveWps = () => { store.set('wps', wps); drawMarkers(); renderList(); };
-function drawMarkers() {
+// Pins are drawn inside the map (a symbol layer), so they stay glued to their spot while you pinch and zoom.
+// Only a pin being moved with "Move pin" is a separate draggable marker.
+const pinImgs = new Map();   // image id -> Promise
+function pinImage(t, wd) {
+  const id = `wp-${t.id}-${wd}`;
+  if (!pinImgs.has(id)) pinImgs.set(id, new Promise(res => {
+    const img = new Image(), R = 3;   // drawn at 3x for sharp edges
+    img.onload = () => {
+      const cv = document.createElement('canvas'); cv.width = 40 * R; cv.height = 48 * R; const g = cv.getContext('2d');
+      g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 3 * R; g.shadowOffsetY = 2 * R;
+      g.drawImage(img, 2 * R, 2 * R, 36 * R, 44 * R); g.shadowColor = 'transparent';
+      if (wd !== 'n') { g.beginPath(); g.arc(34 * R, 7 * R, 6 * R, 0, 7); g.fillStyle = wd === 'g' ? '#2fbf5f' : '#e03b3b'; g.fill(); g.lineWidth = 2 * R; g.strokeStyle = '#fff'; g.stroke(); }
+      if (!map.hasImage(id)) map.addImage(id, g.getImageData(0, 0, cv.width, cv.height), {pixelRatio: R});
+      res(id);
+    };
+    img.onerror = () => res(null);
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(pinSvg(t).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="44" '));
+  }));
+  return pinImgs.get(id);
+}
+function pinLayer() {
+  if (map.getLayer('wp-pin')) return true;
+  if (!(map.style && map.style._loaded)) return false;
+  map.addSource('wpts', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+  map.addLayer({id: 'wp-pin', type: 'symbol', source: 'wpts', layout: {
+    'icon-image': ['get', 'img'], 'icon-anchor': 'bottom', 'icon-offset': [0, 2], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+    'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.45, 14, 1], 'symbol-sort-key': ['get', 'y'], 'symbol-z-order': 'source'}});
+  return true;
+}
+let pinDraw = 0;
+async function drawMarkers() {
   markers.forEach(m => m.remove()); markers.clear();
-  for (const w of wps) {
-    const el = document.createElement('div'); el.className = 'pin' + (huntOnly(w) ? ' hunt-pin' : '') + (fishOnly(w) ? ' fish-pin' : '') + (w.id === movingId ? ' moving' : ''); el.innerHTML = pinSvg(typeOf(w.type)); el.title = w.name;
-    const ok = windOk(w);
-    if (ok !== null) { const d = document.createElement('span'); d.className = 'wdot ' + (ok ? 'good' : 'bad'); d.title = ok ? 'Good wind right now' : 'Bad wind right now'; el.appendChild(d); }
-    el.addEventListener('click', ev => { ev.stopPropagation(); if (w.id !== movingId) showWaypoint(w); });
-    const m = new maplibregl.Marker({element: el, anchor: 'bottom', draggable: w.id === movingId}).setLngLat([w.lng, w.lat]).addTo(map);
-    if (w.id === movingId) m.on('dragend', () => { const p = m.getLngLat(); w.lng = p.lng; w.lat = p.lat; store.set('wps', wps); lockPins(); updateCones(); toast(`Moved “${w.name}” · locked in place`); });
+  const n = ++pinDraw, shown = wps.filter(pinInMode);
+  for (const w of shown.filter(w => w.id === movingId)) {   // the one pin being moved: a draggable marker
+    const el = document.createElement('div'); el.className = 'pin moving'; el.innerHTML = pinSvg(typeOf(w.type)); el.title = w.name;
+    const m = new maplibregl.Marker({element: el, anchor: 'bottom', draggable: true}).setLngLat([w.lng, w.lat]).addTo(map);
+    m.on('dragend', () => { const p = m.getLngLat(); w.lng = p.lng; w.lat = p.lat; store.set('wps', wps); lockPins(); updateCones(); toast(`Moved “${w.name}” · locked in place`); });
     markers.set(w.id, m);
   }
   updateCones();
+  if (!pinLayer()) return;
+  const feats = await Promise.all(shown.filter(w => w.id !== movingId).map(async w => {
+    const ok = windOk(w), img = await pinImage(typeOf(w.type), ok === null ? 'n' : ok ? 'g' : 'b');
+    return img && {type: 'Feature', geometry: {type: 'Point', coordinates: [w.lng, w.lat]}, properties: {id: w.id, img, y: -w.lat}};
+  }));
+  if (n !== pinDraw) return;   // a newer redraw started meanwhile
+  const fc = {type: 'FeatureCollection', features: feats.filter(Boolean)}, src = map.getSource('wpts');
+  src.setData(fc); setTimeout(() => n === pinDraw && src.setData(fc), 400);   // MapLibre 4.7 can skip the first change until the map moves
+}
+function pinAt(pt) {   // the pin under a tap (the icon sits above its point)
+  if (!map.getLayer('wp-pin')) return null;
+  const f = map.queryRenderedFeatures([[pt.x - 14, pt.y - 40], [pt.x + 14, pt.y + 6]], {layers: ['wp-pin']});
+  if (!f.length) return null;
+  const best = f.reduce((a, b) => { const pa = map.project(a.geometry.coordinates), pb = map.project(b.geometry.coordinates); return Math.hypot(pb.x - pt.x, pb.y - 18 - pt.y) < Math.hypot(pa.x - pt.x, pa.y - 18 - pt.y) ? b : a; });
+  return wps.find(w => w.id === best.properties.id) || null;
 }
 async function showWaypoint(w) {
   const t = typeOf(w.type), ll = {lng: w.lng, lat: w.lat};
@@ -1398,6 +1441,7 @@ $('measMe').onclick = () => { if (!me) return toast('Waiting for GPS…'); measP
 map.on('click', e => {
   if (measuring) { measPts.push({lng: e.lngLat.lng, lat: e.lngLat.lat}); drawMeas(); return; }
   if (adding) { setAdding(false); editWaypoint(null, e.lngLat); return; }
+  const pw = pinAt(e.point); if (pw) { showWaypoint(pw); return; }
   if (mode === 'fish' && fishClick(e)) return;
   identify(e);
 });
@@ -2858,6 +2902,7 @@ function setMode(m, quiet) {
   document.querySelectorAll('#modeSw button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   if (panels.season && mode === 'fish') panels.season.hidden = true;
   if (panels.fish && mode === 'hunt') panels.fish.hidden = true;
+  drawMarkers();
   if (map.style && map.style._loaded) { applyLayers(); updateCones(); if (mode === 'hunt') loadPub(); if (mode === 'fish') { addFishIcons(); loadFish(); loadWaters(); fetchGauges(); drawGauges(); } }
   renderSun(); renderFish(); if (wx) renderWx();
   if (!quiet) toast(mode === 'fish' ? 'Fish mode · trout streams, launches, stream gauges' : 'Hunt mode');
@@ -2897,6 +2942,7 @@ map.on('styledata', startup);
 // pins get smaller as you zoom out (full size from zoom 14 in, about half size at county view)
 const pinSize = () => document.documentElement.style.setProperty('--pin', Math.max(0.45, Math.min(1, 0.45 + (map.getZoom() - 9) * 0.11)).toFixed(2));
 map.on('zoom', pinSize); pinSize();
+map.on('mousemove', e => { if (map.getLayer('wp-pin') && !adding && !measuring) map.getCanvas().style.cursor = pinAt(e.point) ? 'pointer' : ''; });
 map.on('load', startup);
 startup();
 setTimeout(startup, 500);
