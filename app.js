@@ -359,7 +359,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 63;
+const APP_VERSION = 64;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 let pubLots = null, pubParcels = null, stateLand = [], pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
@@ -1251,16 +1251,18 @@ function updateCones() {
 /* ---------- waypoints ---------- */
 let wps = store.get('wps', []);
 const markers = new Map();
+let movingId = null, moveTimer;   // pins are locked in place; only the one picked with "Move pin" can be dragged
+function lockPins() { clearTimeout(moveTimer); if (movingId) { movingId = null; drawMarkers(); } }
 const saveWps = () => { store.set('wps', wps); drawMarkers(); renderList(); };
 function drawMarkers() {
   markers.forEach(m => m.remove()); markers.clear();
   for (const w of wps) {
-    const el = document.createElement('div'); el.className = 'pin' + (huntOnly(w) ? ' hunt-pin' : '') + (fishOnly(w) ? ' fish-pin' : ''); el.innerHTML = pinSvg(typeOf(w.type)); el.title = w.name;
+    const el = document.createElement('div'); el.className = 'pin' + (huntOnly(w) ? ' hunt-pin' : '') + (fishOnly(w) ? ' fish-pin' : '') + (w.id === movingId ? ' moving' : ''); el.innerHTML = pinSvg(typeOf(w.type)); el.title = w.name;
     const ok = windOk(w);
     if (ok !== null) { const d = document.createElement('span'); d.className = 'wdot ' + (ok ? 'good' : 'bad'); d.title = ok ? 'Good wind right now' : 'Bad wind right now'; el.appendChild(d); }
-    el.addEventListener('click', ev => { ev.stopPropagation(); showWaypoint(w); });
-    const m = new maplibregl.Marker({element: el, anchor: 'bottom', draggable: true}).setLngLat([w.lng, w.lat]).addTo(map);
-    m.on('dragend', () => { const p = m.getLngLat(); w.lng = p.lng; w.lat = p.lat; store.set('wps', wps); updateCones(); toast(`Moved “${w.name}”`); });
+    el.addEventListener('click', ev => { ev.stopPropagation(); if (w.id !== movingId) showWaypoint(w); });
+    const m = new maplibregl.Marker({element: el, anchor: 'bottom', draggable: w.id === movingId}).setLngLat([w.lng, w.lat]).addTo(map);
+    if (w.id === movingId) m.on('dragend', () => { const p = m.getLngLat(); w.lng = p.lng; w.lat = p.lat; store.set('wps', wps); lockPins(); updateCones(); toast(`Moved “${w.name}” · locked in place`); });
     markers.set(w.id, m);
   }
   updateCones();
@@ -1274,7 +1276,12 @@ async function showWaypoint(w) {
     ['Good winds', (w.winds || []).join(', ') || (isStand(w) ? 'Not set (Edit to add)' : '')],
     ['Right now', windOk(w) === null ? '' : `${windOk(w) ? 'Good' : 'Bad'} wind: ${wind.dir} ${wind.mph} mph`],
     ['Notes', w.notes], ['Added', new Date(w.created).toLocaleDateString()]
-  ]) + `<div class="btnrow"><button class="primary" id="wpEditBtn">Edit</button><button id="wpShare">Share</button><button id="wpCopy">Copy coordinates</button></div>`);
+  ]) + `<div class="btnrow"><button class="primary" id="wpEditBtn">Edit</button><button id="wpShare">Share</button><button id="wpMove">Move pin</button><button id="wpCopy">Copy coordinates</button></div>`);
+  $('wpMove').onclick = () => {
+    $('info').hidden = true; movingId = w.id; drawMarkers();
+    toast('Drag the pin to its new spot. It locks again when you let go.');
+    clearTimeout(moveTimer); moveTimer = setTimeout(() => { if (movingId === w.id) { lockPins(); toast('Pin locked'); } }, 30000);
+  };
   $('wpEditBtn').onclick = () => { $('info').hidden = true; editWaypoint(w); };
   $('wpShare').onclick = () => sharePin(w);
   $('wpCopy').onclick = () => navigator.clipboard.writeText(fmt(w.lat, w.lng)).then(() => toast('Copied'), () => toast(fmt(w.lat, w.lng)));

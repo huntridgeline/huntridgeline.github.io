@@ -306,3 +306,4 @@ body:not(.fish) .pin.fish-pin{display:none}
 .huntcheck{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:rgba(224,138,0,.18);border:1px solid #e08a00}
 .tag.pubhunt{background:#ffd23f;color:#1c2a12}
 .tag.pubcheck{background:#e08a00;color:#1a0d03}
+.pin.moving svg{animation:pinpulse 1s ease-in-out infinite}.pin.moving{z-index:5}@keyframes pinpulse{50%{transform:translateY(-6px)}}
