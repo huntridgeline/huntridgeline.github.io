@@ -1,7 +1,7 @@
 // Keeps the app working with weak or no signal.
 // App files: network first so updates arrive, cached copy when offline.
 // Map pieces (imagery, elevation, state land): served from saved offline areas when present.
-const CACHE = 'ridgeline-app-v68';
+const CACHE = 'ridgeline-app-v69';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/maplibre-contour.min.js', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'data/publand.json', 'data/stateparcels.json', 'data/stateland.geojson'];
 const normKey = u => u.replace(/([?&]bbox=)([^&]+)/, (m, k, v) => k + decodeURIComponent(v).split(',').map(n => Math.round(+n)).join(','));
@@ -25,8 +25,13 @@ self.addEventListener('fetch', e => {
     return res;
   });
   e.respondWith((async () => {
-    const hit = await caches.match(e.request, {ignoreSearch: true});
-    if (!hit) return net;   // nothing saved yet: wait for the network
+    const c = await caches.open(CACHE);   // only the app's own files, never the big offline-map caches
+    const hit = await c.match(e.request);
+    if (!hit) {   // nothing saved for this exact version: wait for the network, then fall back to any saved copy
+      const older = () => c.match(e.request, {ignoreSearch: true});
+      try { const res = await net; return res.ok ? res : (await older()) || res; }
+      catch (err) { const o = await older(); if (o) return o; throw err; }
+    }
     try { const res = await Promise.race([net, new Promise(r => setTimeout(() => r(null), 6000))]); if (res && res.ok) return res; } catch {}
     return hit;
   })());
