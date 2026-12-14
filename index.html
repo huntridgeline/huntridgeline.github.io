@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scrapeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=69">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=69">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=70">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=70">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Scrapeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=69">
+<link rel="stylesheet" href="style.css?v=70">
 </head>
 <body>
 <div id="map"></div>
@@ -49,6 +49,8 @@
     <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg><span>Offline</span></button>
   <button id="btnLocate" class="tool" title="My location">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span>GPS</span></button>
+  <button id="btnParty" class="tool" title="Hunting party: see each other on the map">
+    <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.6 2.7-6 6-6s6 2.4 6 6"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.2c2.9 0 5 2.1 5 5.3"/></svg><span>Party</span><b id="partyBadge" class="tbadge" hidden></b></button>
 </nav>
 
 <button id="recChip" class="recchip" hidden></button>
@@ -221,6 +223,36 @@
 </aside>
 
 <!-- Waypoint list -->
+<!-- Hunting party -->
+<aside id="panelParty" class="panel" hidden>
+  <div class="phead"><h2>Hunting party</h2><button class="x" data-close>&times;</button></div>
+  <div id="partyOut">
+    <p class="note">See each other on the map while you hunt. Your spot is scrambled on your phone before it's sent, so only people with your party's invite can see it.</p>
+    <input id="partyName" type="text" maxlength="20" placeholder="Your name (shown to your party)">
+    <div class="btnrow"><button id="partyStart" class="primary">Start a party</button></div>
+    <h3>Join a party</h3>
+    <p class="note">Got an invite from a buddy? Copy it, then tap Paste invite. Or type the code.</p>
+    <input id="partyCodeIn" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Party code (xxxxx-xxxxx-xxxxx-xxxxx)">
+    <div class="btnrow"><button id="partyPaste">Paste invite</button><button id="partyJoin" class="primary">Join</button></div>
+  </div>
+  <div id="partyIn" hidden>
+    <p id="partyStat" class="note"></p>
+    <ul id="partyList" class="wplist partylist"></ul>
+    <h3>Quick message</h3>
+    <div class="qmsgs" id="partyMsgs">
+      <button data-m="On stand">On stand</button><button data-m="Deer heading your way">Deer heading your way</button>
+      <button data-m="Shot fired / deer down">Deer down</button><button data-m="Need help">Need help</button>
+      <button data-m="Heading out">Heading out</button><button data-m="Back at the truck">Back at the truck</button>
+    </div>
+    <h3>Invite</h3>
+    <div class="btnrow"><button id="partyInvite" class="primary">Send invite</button><button id="partyCopy">Copy invite</button></div>
+    <p class="note">Party code: <b id="partyCodeTxt" class="mono"></b></p>
+    <label class="row"><input type="checkbox" id="partyShare" checked>Share my location</label>
+    <p class="note">Your phone only sends your spot while Scrapeline is open on screen. If you lock your phone, your party sees your last spot and how long ago it was.</p>
+    <div class="btnrow"><button id="partyLeave" class="danger">Leave party</button></div>
+  </div>
+</aside>
+
 <aside id="panelList" class="panel" hidden>
   <div class="phead"><h2>My waypoints</h2><button class="x" data-close>&times;</button></div>
   <input id="wpFilter" type="search" placeholder="Filter pins">
@@ -272,6 +304,6 @@ if (!getComputedStyle(document.documentElement).getPropertyValue('--orange').tri
 </script>
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=69"></script>
+<script src="app.js?v=70"></script>
 </body>
 </html>

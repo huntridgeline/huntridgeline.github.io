@@ -20,7 +20,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('ridgeline.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('ridgeline.' + k, JSON.stringify(v)); } catch {} }
 };
-const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600); };
+const toast = (msg, ms = 2600) => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms); };
 
 /* ---------- waypoint types ---------- */
 const TYPES = [
@@ -236,7 +236,7 @@ map.on('mousemove', e => showCoords(e.lngLat));
 map.on('move', () => { if (!matchMedia('(hover:hover)').matches) showCoords(map.getCenter()); });
 
 /* ---------- panels ---------- */
-const panels = {reports: $('panelReports'), wx: $('panelWx'), finder: $('panelFinder'), fish: $('panelFish'), season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
+const panels = {party: $('panelParty'), reports: $('panelReports'), wx: $('panelWx'), finder: $('panelFinder'), fish: $('panelFish'), season: $('panelSeason'), layers: $('panelLayers'), list: $('panelList'), wind: $('panelWind'), off: $('panelOff'), sun: $('panelSun'), trk: $('panelTrk')};
 const openPanel = name => Object.entries(panels).forEach(([k, p]) => p.hidden = k !== name ? true : !p.hidden);
 $('btnLayers').onclick = () => openPanel('layers');
 $('btnList').onclick = () => { renderList(); openPanel('list'); };
@@ -359,7 +359,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 69;
+const APP_VERSION = 70;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 let pubLots = null, pubParcels = null, stateLand = [], pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
@@ -632,6 +632,7 @@ function updateMe(pos) {
   const ring = [];
   for (let a = 0; a <= 360; a += 15) ring.push(dest(me.lng, me.lat, a, Math.min(c.accuracy || 0, 500)));
   map.getSource('acc')?.setData({type:'Feature', properties:{}, geometry:{type:'Polygon', coordinates:[ring]}});
+  partyTick();
 }
 function setHeading() {
   myHeading = gpsHeading ?? compassHeading;
@@ -1442,6 +1443,7 @@ map.on('click', e => {
   if (measuring) { measPts.push({lng: e.lngLat.lng, lat: e.lngLat.lat}); drawMeas(); return; }
   if (adding) { setAdding(false); editWaypoint(null, e.lngLat); return; }
   const pw = pinAt(e.point); if (pw) { showWaypoint(pw); return; }
+  const pm = partyAt(e.point); if (pm) { showPartyMember(pm); return; }
   if (mode === 'fish' && fishClick(e)) return;
   identify(e);
 });
@@ -2920,6 +2922,206 @@ document.querySelectorAll('#modeSw button').forEach(b => b.setAttribute('aria-pr
 renderFish();
 
 /* ---------- start ---------- */
+/* ---------- hunting party: see each other on the map ----------
+   Each phone sends its spot to a free public relay (ntfy.sh) on a topic made from the party code.
+   Everything is encrypted on the phone first (AES-GCM, key made from the code), so the relay only
+   passes along scrambled text. The relay allows about 250 messages a day per internet connection,
+   so a spot goes out only after moving 25 m (at most every 20 s), plus a check-in every 5 minutes. */
+const PARTY_RELAY = 'https://ntfy.sh/';
+const B32 = 'abcdefghijkmnpqrstuvwxyz23456789';
+let party = store.get('party', null);   // {code, name, paused}
+let partyId = store.get('partyId', '');
+if (!partyId) { partyId = [...crypto.getRandomValues(new Uint8Array(8))].map(x => B32[x & 31]).join(''); store.set('partyId', partyId); }
+const partyMembers = new Map();   // id -> {n, c, a, ts, m, mts}
+const partySeen = new Set();
+let partyKey = null, partyTopic = '', partyES = null, partyLast = {c: null, ts: 0}, partyStatus = '', partyReady = null;
+const partyCodeFmt = c => c.match(/.{1,5}/g).join('-');
+const partyCodeClean = t => { const m = String(t || '').match(/party=([a-z0-9-]+)/i); const c = (m ? m[1] : String(t || '')).toLowerCase().replace(/[^a-z0-9]/g, '');
+  return c.length === 20 && [...c].every(ch => B32.includes(ch)) ? c : null; };
+const b64 = u8 => btoa(String.fromCharCode(...u8)), unb64 = t => Uint8Array.from(atob(t), ch => ch.charCodeAt(0));
+async function partySetup(code) {
+  const enc = new TextEncoder();
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode('scrapeline-party-topic:' + code)));
+  partyTopic = 'slp' + [...h.slice(0, 12)].map(x => x.toString(16).padStart(2, '0')).join('');
+  partyKey = await crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', enc.encode('scrapeline-party-key:' + code)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function partySeal(o) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, partyKey, new TextEncoder().encode(JSON.stringify(o))));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return b64(out);
+}
+async function partyOpen(t) {
+  try { const u = unb64(t); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: u.slice(0, 12)}, partyKey, u.slice(12)))); }
+  catch { return null; }   // not ours, or damaged
+}
+async function partySend(o) {
+  if (!party || offline) return false;
+  const name = party.name, topic = partyTopic;   // kept, so a goodbye still goes out after leaving
+  await partyReady; if (!partyKey) return false;
+  try {
+    const r = await fetch(PARTY_RELAY + topic, {method: 'POST', body: await partySeal({...o, i: partyId, n: name, ts: Date.now()})});
+    if (r.status === 429) { partyStatus = 'The free relay has hit its daily limit on this connection, so your spot is paused. It resets within a day; switching between Wi‑Fi and cell data may help.'; renderParty(); return false; }
+    if (!r.ok) throw new Error(r.status);
+    if (partyStatus && !/^Reconnect|^No service/.test(partyStatus)) { partyStatus = ''; renderParty(); }
+    return true;
+  } catch { partyStatus = "Couldn't reach the party relay. Will try again."; renderParty(); return false; }
+}
+function partyTick(force) {
+  if (!party || party.paused || !me || document.hidden) return;
+  const now = Date.now(), moved = partyLast.c ? distM(partyLast.c, me) : Infinity;
+  if (!force && now - partyLast.ts < 20e3) return;
+  if (!force && moved < 25 && now - partyLast.ts < 5 * 60e3) return;
+  partyLast = {c: {...me}, ts: now};
+  partySend({t: 'pos', c: [+me.lng.toFixed(6), +me.lat.toFixed(6)], a: Math.round(accFix || 0)});
+}
+function partyGot(o, relayId, relayTime) {
+  if (!o || !o.i || partySeen.has(relayId)) return; partySeen.add(relayId);
+  if (o.i === partyId) return;
+  const ts = relayTime ? relayTime * 1000 : o.ts, fresh = Date.now() - ts < 10 * 60e3;
+  const m = partyMembers.get(o.i) || {n: o.n, ts: 0};
+  m.n = String(o.n || 'Hunter').slice(0, 20);
+  if (o.t === 'bye') { partyMembers.delete(o.i); if (fresh) toast(`${m.n} left the party`); drawParty(); renderParty(); return; }
+  if (o.t === 'pos' && Array.isArray(o.c) && ts >= (m.ts || 0)) { m.c = o.c; m.a = o.a; m.ts = ts; }
+  if (o.t === 'msg') { m.m = String(o.m || '').slice(0, 60); m.mts = ts; if (fresh) { toast(`💬 ${m.n}: ${m.m}`, 6000); navigator.vibrate?.([200, 100, 200]); } }
+  if (o.t === 'hi') { if (fresh && !partyMembers.has(o.i)) toast(`${m.n} joined the party`); if (fresh && Date.now() - partyLast.ts > 60e3) partyTick(true); }
+  m.seen = Math.max(m.seen || 0, ts);
+  partyMembers.set(o.i, m); drawParty(); renderParty();
+}
+function partyListen() {
+  partyES?.close(); partyES = null;
+  if (!party || !partyTopic || offline) return;
+  const es = partyES = new EventSource(`${PARTY_RELAY}${partyTopic}/sse?since=2h`);
+  const on = async ev => { let d; try { d = JSON.parse(ev.data); } catch { return; } if (d.event && d.event !== 'message') return; if (!d.message) return; partyGot(await partyOpen(d.message), d.id, d.time); };
+  es.onmessage = on;
+  es.onopen = () => { if (/^Reconnect|^No service/.test(partyStatus)) { partyStatus = ''; renderParty(); } };
+  es.onerror = () => { partyStatus = navigator.onLine ? 'Reconnecting to the party…' : 'No service. Your party will catch up when you have signal.'; renderParty(); };
+}
+async function partyEnter(code, name, isNew) {
+  party = {code, name, paused: false}; store.set('party', party); store.set('partyName', name);
+  partyMembers.clear(); partySeen.clear(); partyLast = {c: null, ts: 0};
+  partyReady = partySetup(code); await partyReady;
+  partyListen(); startLocation();
+  partySend({t: 'hi'}); setTimeout(() => partyTick(true), 1500);
+  renderParty(); drawParty();
+  toast(isNew ? 'Party started. Tap Send invite to add your buddies.' : 'Joined the party');
+}
+function partyLeave() {
+  if (!party) return;
+  partySend({t: 'bye'}).finally(() => { partyES?.close(); partyES = null; });
+  party = null; store.set('party', null); partyMembers.clear(); drawParty(); renderParty(); toast('You left the party');
+}
+const ago = ts => { const m = Math.round((Date.now() - ts) / 60e3); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
+const PARTY_COLORS = ['#ff5252', '#ff8a65', '#ba68c8', '#81c784', '#f06292', '#ffd54f', '#4db6ac', '#9575cd'];
+const partyColor = id => PARTY_COLORS[[...id].reduce((a, ch) => a + ch.charCodeAt(0), 0) % PARTY_COLORS.length];
+// Rebuilt with the data already in it on every change: updating this source in place didn't reliably redraw.
+function partyLayer(fc) {
+  if (!(map.style && map.style._loaded)) return false;
+  ['party-label', 'party-dot', 'party-acc'].forEach(l => map.getLayer(l) && map.removeLayer(l));
+  ['partyPts', 'partyTxt'].forEach(id => map.getSource(id) && map.removeSource(id));
+  if (!fc.features.length) return true;
+  // names on their own source: if the map lettering can't load, only the names go missing, never the dots
+  map.addSource('partyPts', {type: 'geojson', data: fc}); map.addSource('partyTxt', {type: 'geojson', data: fc});
+  map.addLayer({id: 'party-acc', type: 'circle', source: 'partyPts', paint: {'circle-color': ['get', 'col'], 'circle-opacity': 0.12,
+    'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 10, ['/', ['get', 'a'], 150], 20, ['*', ['get', 'a'], 6]]}});
+  map.addLayer({id: 'party-dot', type: 'circle', source: 'partyPts', paint: {'circle-radius': 9, 'circle-color': ['case', ['get', 'stale'], '#8a8f94', ['get', 'col']],
+    'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3}});
+  map.addLayer({id: 'party-label', type: 'symbol', source: 'partyTxt', layout: {'text-field': ['concat', ['get', 'n'], ['case', ['==', ['get', 'age'], ''], '', ['concat', '\n', ['get', 'age']]]],
+    'text-font': ['Open Sans Semibold'], 'text-size': 13, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-allow-overlap': true},
+    paint: {'text-color': '#ffffff', 'text-halo-color': '#0b120e', 'text-halo-width': 1.6}});
+  return true;
+}
+function drawParty() {
+  const n = [...partyMembers.values()].filter(m => m.c && Date.now() - m.ts < 6 * 3600e3).length;
+  $('partyBadge').hidden = !party || !n; $('partyBadge').textContent = n;
+  $('btnParty').setAttribute('aria-pressed', !!party);
+  const feats = party ? [...partyMembers.entries()].filter(([, m]) => m.c && Date.now() - m.ts < 6 * 3600e3).map(([id, m]) => ({type: 'Feature', geometry: {type: 'Point', coordinates: m.c},
+    properties: {id, n: m.n, age: Date.now() - m.ts < 90e3 ? '' : ago(m.ts), stale: Date.now() - m.ts > 10 * 60e3, col: partyColor(id), a: Math.min(m.a || 0, 300)}})) : [];
+  const fc = {type: 'FeatureCollection', features: feats}, key = JSON.stringify(feats);
+  if (key === drawParty.last && map.getSource('partyPts')) return;   // nothing changed
+  if (partyLayer(fc)) drawParty.last = key;
+}
+function partyAt(pt) {
+  if (!party || !map.getLayer('party-dot')) return null;
+  const f = map.queryRenderedFeatures([[pt.x - 16, pt.y - 16], [pt.x + 16, pt.y + 16]], {layers: ['party-dot']})[0];
+  return f ? {id: f.properties.id, ...partyMembers.get(f.properties.id)} : null;
+}
+function showPartyMember(m) {
+  if (!m || !m.c) return;
+  const ll = {lng: m.c[0], lat: m.c[1]};
+  setHi(null);
+  showInfo(`<span class="tag" style="background:${partyColor(m.id)};color:#08131a">Hunting party</span><h2>${esc(m.n)}</h2>` + kv([
+    ['Last spot', ago(m.ts) + (Date.now() - m.ts > 10 * 60e3 ? ' (their app may be closed)' : '')], ['From you', me ? distBearing(me, ll) : 'Turn on GPS to see'],
+    ['GPS accuracy', m.a ? `about ${Math.round(m.a * 1.09361)} yd` : ''], ['Last message', m.m ? `${m.m} · ${ago(m.mts)}` : ''], ['Coordinates', fmt(ll.lat, ll.lng)]
+  ]) + `<div class="btnrow"><button class="primary" id="pmPin">Drop pin here</button><button id="pmCopy">Copy coordinates</button></div>`);
+  $('pmPin').onclick = () => { $('info').hidden = true; editWaypoint(null, ll); };
+  $('pmCopy').onclick = () => navigator.clipboard.writeText(fmt(ll.lat, ll.lng)).then(() => toast('Copied'), () => toast(fmt(ll.lat, ll.lng)));
+}
+function renderParty() {
+  const inP = !!party;
+  $('partyOut').hidden = inP; $('partyIn').hidden = !inP;
+  if (!inP) { $('partyName').value ||= store.get('partyName', ''); drawParty(); return; }
+  $('partyCodeTxt').textContent = partyCodeFmt(party.code);
+  $('partyShare').checked = !party.paused;
+  const list = [...partyMembers.entries()].filter(([, m]) => m.c || m.m).sort((a, b) => (b[1].seen || 0) - (a[1].seen || 0));
+  $('partyStat').textContent = partyStatus || (list.length ? `${list.length} other ${list.length === 1 ? 'hunter' : 'hunters'} in your party.` : 'Nobody else yet. Send the invite to your buddies.');
+  $('partyList').innerHTML = `<li data-me="1"><span class="pdot" style="background:#2f8cff"></span><span><b>${esc(party.name)} (you)</b><small>${party.paused ? 'Not sharing your location' : !me ? 'Waiting for GPS…' : 'Sharing your spot'}</small></span></li>` +
+    list.map(([id, m]) => `<li data-id="${esc(id)}"><span class="pdot" style="background:${Date.now() - m.ts > 10 * 60e3 ? '#8a8f94' : partyColor(id)}"></span><span><b>${esc(m.n)}</b><small>${m.c ? (me ? distBearing(me, {lng: m.c[0], lat: m.c[1]}) + ' · ' : '') + ago(m.ts) : 'no spot yet'}${m.m ? ` · “${esc(m.m)}”` : ''}</small></span></li>`).join('');
+  drawParty();
+}
+async function partyInviteText() {
+  const link = `https://scrapeline.github.io/#party=${partyCodeFmt(party.code)}`;
+  return `Join my hunting party on Scrapeline so we can see each other on the map.\n\nIn the Scrapeline app: tap Party, then Paste invite (copy this whole message first).\nParty code: ${partyCodeFmt(party.code)}\n\nNo app yet? Open ${link}`;
+}
+$('btnParty').onclick = () => { renderParty(); openPanel('party'); };
+$('partyStart').onclick = () => {
+  const name = $('partyName').value.trim(); if (!name) { $('partyName').focus(); return toast('Type your name first'); }
+  partyEnter([...crypto.getRandomValues(new Uint8Array(20))].map(x => B32[x & 31]).join(''), name, true);
+};
+$('partyJoin').onclick = () => {
+  const code = partyCodeClean($('partyCodeIn').value); if (!code) return toast("That code doesn't look right. It's 20 letters and numbers.");
+  const name = $('partyName').value.trim(); if (!name) { $('partyName').focus(); return toast('Type your name first'); }
+  partyEnter(code, name, false);
+};
+$('partyPaste').onclick = async () => {
+  let t = ''; try { t = await navigator.clipboard.readText(); } catch {}
+  const code = partyCodeClean(t);
+  if (!code) { $('partyCodeIn').focus(); return toast(t ? "Couldn't find a party code in what you copied" : 'Paste the invite into the code box'); }
+  $('partyCodeIn').value = partyCodeFmt(code);
+  if ($('partyName').value.trim()) partyEnter(code, $('partyName').value.trim(), false); else { $('partyName').focus(); toast('Now type your name and tap Join'); }
+};
+$('partyInvite').onclick = async () => {
+  const text = await partyInviteText();
+  if (navigator.share) { try { await navigator.share({text}); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  navigator.clipboard.writeText(text).then(() => toast('Invite copied. Paste it in a text to your buddies.'), () => toast(partyCodeFmt(party.code)));
+};
+$('partyCopy').onclick = async () => navigator.clipboard.writeText(await partyInviteText()).then(() => toast('Invite copied. Paste it in a text to your buddies.'), () => toast(partyCodeFmt(party.code)));
+$('partyShare').onchange = e => { party.paused = !e.target.checked; store.set('party', party); if (!party.paused) partyTick(true); renderParty(); };
+$('partyLeave').onclick = () => { if ($('partyLeave').dataset.sure) { delete $('partyLeave').dataset.sure; $('partyLeave').textContent = 'Leave party'; partyLeave(); }
+  else { $('partyLeave').dataset.sure = 1; $('partyLeave').textContent = 'Tap again to leave'; setTimeout(() => { delete $('partyLeave').dataset.sure; $('partyLeave').textContent = 'Leave party'; }, 4000); } };
+$('partyMsgs').onclick = async e => { const b = e.target.closest('button[data-m]'); if (!b) return; if (await partySend({t: 'msg', m: b.dataset.m})) toast(`Sent: ${b.dataset.m}`); };
+$('partyList').onclick = e => {
+  const li = e.target.closest('li[data-id]'); if (!li) return; const m = partyMembers.get(li.dataset.id); if (!m?.c) return;
+  if (matchMedia('(max-width:600px)').matches) panels.party.hidden = true;
+  map.flyTo({center: m.c, zoom: Math.max(map.getZoom(), 15)}); showPartyMember({id: li.dataset.id, ...m});
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !party) return;
+  if (!partyES || partyES.readyState === 2) partyListen();
+  partyTick(true);
+});
+window.addEventListener('online', () => { if (party) { partyListen(); partyTick(true); } });
+setInterval(() => { if (party) { partyTick(); drawParty(); if (!panels.party.hidden) renderParty(); } }, 60e3);
+function partyFromLink() {
+  const code = partyCodeClean(location.hash.startsWith('#party=') ? location.hash : ''); if (!code) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  renderParty(); openPanel('party'); panels.party.hidden = false;
+  if (party && party.code === code) return toast("You're already in this party");
+  if (party) return toast('Leave your current party first, then paste the new invite');
+  $('partyCodeIn').value = partyCodeFmt(code);
+  setTimeout(() => toast('Type your name and tap Join to join the party', 5000), 3500);   // after the startup tips
+}
+window.addEventListener('hashchange', partyFromLink);
+
 // Start as soon as the map's layers exist. The full 'load' event waits for every imagery
 // picture, which can take minutes on one bar of signal and held up the property lines.
 let started = false;
@@ -2928,6 +3130,8 @@ function startup() {
   setupParcels(); drawMarkers(); renderStatus(); fetchWind(true); fetchWx(true);
   drawTracks(); renderRec(); drawPerms(); permReminder();
   addPubIcons(); drawPub(); loadPubLots(); loadPub();
+  if (party) { partyReady = partySetup(party.code).then(() => { partyListen(); startLocation(); setTimeout(() => partyTick(true), 3000); }); }
+  drawParty(); partyFromLink();
   if (rec && !rec.paused) { keepAwake(true); startWatch(); toast('Still recording your track'); }
   loadSavedParcels().then(() => { renderOff(); if (offline) setOffline(true); });
   countyReady = Promise.all(COUNTY_SERVICES.map(discoverCounty));

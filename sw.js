@@ -1,7 +1,7 @@
 // Keeps the app working with weak or no signal.
 // App files: network first so updates arrive, cached copy when offline.
 // Map pieces (imagery, elevation, state land): served from saved offline areas when present.
-const CACHE = 'ridgeline-app-v69';
+const CACHE = 'ridgeline-app-v70';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/maplibre-contour.min.js', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'data/publand.json', 'data/stateparcels.json', 'data/stateland.geojson'];
 const normKey = u => u.replace(/([?&]bbox=)([^&]+)/, (m, k, v) => k + decodeURIComponent(v).split(',').map(n => Math.round(+n)).join(','));
@@ -12,6 +12,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
+  if (url.hostname === 'ntfy.sh') return;   // hunting party relay: live stream, straight to the network
   if (url.origin !== location.origin) {
     // saved offline map piece? serve it instantly; otherwise go to the network as normal
     e.respondWith(caches.match(normKey(e.request.url)).then(hit => hit || fetch(e.request)));
