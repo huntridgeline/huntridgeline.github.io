@@ -359,7 +359,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 71;
+const APP_VERSION = 72;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 let pubLots = null, pubParcels = null, stateLand = [], pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
@@ -2951,7 +2951,8 @@ function renderChat() {
   const items = party && partyChat.code === party.code ? partyChat.items : [];
   const tm = ts => new Date(ts).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
   box.innerHTML = items.length ? items.map(x => x.sys ? `<p class="csys">${esc(x.text)} · ${tm(x.ts)}</p>`
-    : `<div class="cmsg${x.me ? ' mine' : ''}"><small><b style="color:${x.me ? '#ffb27a' : x.col}">${esc(x.me ? 'You' : x.from)}</b> · ${tm(x.ts)}${x.fail ? ' · <span class="cfail">not sent, tap to retry</span>' : ''}</small><span${x.fail ? ` data-retry="${esc(x.k)}"` : ''}>${esc(x.text)}</span></div>`).join('')
+    : `<div class="cmsg${x.me ? ' mine' : ''}${x.q ? ' waiting' : ''}"><small><b style="color:${x.me ? '#ffb27a' : x.col}">${esc(x.me ? 'You' : x.from)}</b> · ${tm(x.ts)}${x.late ? ' · arrived late' : ''}</small><span>${esc(x.text)}</span>` +
+      (x.q ? `<small class="cwait">⏳ Waiting for signal, sends by itself${x.tx ? ' · also sent as a text' : ''}</small>${x.tx ? '' : `<button class="ctext" data-text="${esc(x.k)}">Send as text instead</button>`}` : '') + `</div>`).join('')
     : '<p class="csys">No messages yet. Say hi to your party.</p>';
   box.scrollTop = box.scrollHeight;
 }
@@ -2996,11 +2997,11 @@ async function partyOpen(t) {
   catch { return null; }   // not ours, or damaged
 }
 async function partySend(o) {
-  if (!party || offline) return false;
+  if (!party || offline || navigator.onLine === false) return false;
   const name = party.name, topic = partyTopic;   // kept, so a goodbye still goes out after leaving
   await partyReady; if (!partyKey) return false;
   try {
-    const r = await fetch(PARTY_RELAY + topic, {method: 'POST', body: await partySeal({...o, i: partyId, n: name, ts: Date.now()})});
+    const r = await fetch(PARTY_RELAY + topic, {method: 'POST', body: await partySeal({...o, i: partyId, n: name, ts: Date.now(), ...(party?.ph ? {p: party.ph} : {})})});
     if (r.status === 429) { partyStatus = 'The free relay has hit its daily limit on this connection, so your spot is paused. It resets within a day; switching between Wi‑Fi and cell data may help.'; renderParty(); return false; }
     if (!r.ok) throw new Error(r.status);
     if (partyStatus && !/^Reconnect|^No service/.test(partyStatus)) { partyStatus = ''; renderParty(); }
@@ -3021,28 +3022,36 @@ function partyGot(o, relayId, relayTime) {
   const ts = relayTime ? relayTime * 1000 : o.ts, fresh = Date.now() - ts < 10 * 60e3;
   const m = partyMembers.get(o.i) || {n: o.n, ts: 0};
   m.n = String(o.n || 'Hunter').slice(0, 20);
+  if (typeof o.p === 'string') m.ph = o.p.replace(/[^\d+]/g, '').slice(0, 16);
   if (o.t === 'bye') { partyMembers.delete(o.i); chatAdd({k: relayId, sys: 1, text: `${m.n} left the party`, ts}); if (fresh) toast(`${m.n} left the party`); drawParty(); renderParty(); return; }
   if (o.t === 'pos' && Array.isArray(o.c) && ts >= (m.ts || 0)) { m.c = o.c; m.a = o.a; m.ts = ts; }
   if (o.t === 'msg') {
     const text = String(o.m || '').slice(0, 300); m.m = text.slice(0, 60); m.mts = ts;
-    chatAdd({k: relayId, from: m.n, col: partyColor(o.i), text, ts});
+    chatAdd({k: relayId, from: m.n, col: partyColor(o.i), text, ts: o.mts && o.mts < ts ? o.mts : ts, late: o.mts && ts - o.mts > 120e3 ? 1 : 0});
     if (fresh) { if (panels.party.hidden) toast(`💬 ${m.n}: ${m.m}`, 6000); if (partyAlerts()) { buzz(2); chime(); } }
   }
-  if (o.t === 'hi') { if (!partyMembers.has(o.i)) chatAdd({k: relayId, sys: 1, text: `${m.n} joined the party`, ts}); if (fresh && !partyMembers.has(o.i)) toast(`${m.n} joined the party`); if (fresh && Date.now() - partyLast.ts > 60e3) partyTick(true); }
+  if (o.t === 'hi' && !o.q) { if (!partyMembers.has(o.i)) chatAdd({k: relayId, sys: 1, text: `${m.n} joined the party`, ts}); if (fresh && !partyMembers.has(o.i)) toast(`${m.n} joined the party`); if (fresh && Date.now() - partyLast.ts > 60e3) partyTick(true); }
   m.seen = Math.max(m.seen || 0, ts);
   partyMembers.set(o.i, m); drawParty(); renderParty();
 }
 function partyListen() {
   partyES?.close(); partyES = null;
   if (!party || !partyTopic || offline) return;
-  const es = partyES = new EventSource(`${PARTY_RELAY}${partyTopic}/sse?since=12h`);
-  const on = async ev => { let d; try { d = JSON.parse(ev.data); } catch { return; } if (d.event && d.event !== 'message') return; if (!d.message) return; partyGot(await partyOpen(d.message), d.id, d.time); };
-  es.onmessage = on;
-  es.onopen = () => { if (/^Reconnect|^No service/.test(partyStatus)) { partyStatus = ''; renderParty(); } };
+  // after a gap, ask only for what came in since the last message we got (small on a weak signal)
+  const last = store.get('partyLast', null), since = last && last.code === party.code && last.id ? last.id : '12h';
+  const es = partyES = new EventSource(`${PARTY_RELAY}${partyTopic}/sse?since=${since}`);
+  partyHeard = Date.now();
+  const on = async ev => { partyHeard = Date.now(); let d; try { d = JSON.parse(ev.data); } catch { return; } if (d.event && d.event !== 'message') return; if (!d.message) return;
+    partyGot(await partyOpen(d.message), d.id, d.time); if (party) store.set('partyLast', {code: party.code, id: d.id}); };
+  es.onmessage = on; es.addEventListener('keepalive', () => { partyHeard = Date.now(); });
+  es.onopen = () => { partyHeard = Date.now(); if (/^Reconnect|^No service/.test(partyStatus)) { partyStatus = ''; renderParty(); } partyFlush(); };
   es.onerror = () => { partyStatus = navigator.onLine ? 'Reconnecting to the party…' : 'No service. Your party will catch up when you have signal.'; renderParty(); };
 }
+let partyHeard = 0;
+// a stream that silently died on a weak signal is restarted
+setInterval(() => { if (party && !offline && !document.hidden && partyES && Date.now() - partyHeard > 120e3) partyListen(); }, 30e3);
 async function partyEnter(code, name, isNew) {
-  party = {code, name, paused: false}; store.set('party', party); store.set('partyName', name);
+  party = {code, name, paused: false, ph: store.get('partyPhone', '')}; store.set('party', party); store.set('partyName', name);
   partyMembers.clear(); partySeen.clear(); partyLast = {c: null, ts: 0};
   if (partyChat.code !== code) { partyChat = {code, items: []}; store.set('partyChat', partyChat); } partyUnread = 0;
   partyReady = partySetup(code); await partyReady;
@@ -3146,16 +3155,43 @@ $('partyCopy').onclick = async () => navigator.clipboard.writeText(await partyIn
 $('partyShare').onchange = e => { party.paused = !e.target.checked; store.set('party', party); if (!party.paused) partyTick(true); renderParty(); };
 $('partyLeave').onclick = () => { if ($('partyLeave').dataset.sure) { delete $('partyLeave').dataset.sure; $('partyLeave').textContent = 'Leave party'; partyLeave(); }
   else { $('partyLeave').dataset.sure = 1; $('partyLeave').textContent = 'Tap again to leave'; setTimeout(() => { delete $('partyLeave').dataset.sure; $('partyLeave').textContent = 'Leave party'; }, 4000); } };
-async function partySay(text, k) {
+// No signal: the message waits on this phone (q) and goes out by itself when there's signal again.
+async function partySay(text) {
   text = String(text || '').trim().slice(0, 300); if (!text || !party) return;
-  const it = partyChat.items.find(x => x.k === k) || {k: 'me' + Date.now(), me: 1, text, ts: Date.now()};
-  if (!k) chatAdd(it);
-  it.fail = 0; renderChat();
-  if (await partySend({t: 'msg', m: text})) { buzz(); } else { it.fail = 1; store.set('partyChat', partyChat); renderChat(); }
+  const it = {k: 'me' + Date.now(), me: 1, text, ts: Date.now(), q: 1};
+  chatAdd(it); buzz();
+  partyFlush();
+}
+let partyFlushing = false;
+async function partyFlush() {
+  if (partyFlushing || !party) return; partyFlushing = true;
+  try {
+    for (const it of partyChat.items.filter(x => x.me && x.q)) {
+      if (!await partySend({t: 'msg', m: it.text, mts: it.ts})) break;   // still no signal: try again later, in order
+      it.q = 0; store.set('partyChat', partyChat); renderChat();
+    }
+  } finally { partyFlushing = false; store.set('partyChat', partyChat); renderChat(); }
+}
+setInterval(() => { if (party && partyChat.items.some(x => x.me && x.q)) partyFlush(); }, 20e3);
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function textParty(body) {
+  const nums = [...partyMembers.values()].map(m => m.ph).filter(Boolean);
+  const b = encodeURIComponent(body);
+  location.href = isIOS ? (nums.length > 1 ? `sms:/open?addresses=${nums.join(',')}&body=${b}` : `sms:${nums[0] || ''}&body=${b}`) : `sms:${nums.join(',')}?body=${b}`;
 }
 $('partyMsgs').onclick = e => { const b = e.target.closest('button[data-m]'); if (b) partySay(b.dataset.m); };
 $('partyForm').onsubmit = e => { e.preventDefault(); const t = $('partyText').value; if (!t.trim()) return; $('partyText').value = ''; partySay(t); };
-$('partyChat').onclick = e => { const r = e.target.closest('[data-retry]'); if (r) { const it = partyChat.items.find(x => x.k === r.dataset.retry); if (it) partySay(it.text, it.k); } };
+$('partyChat').onclick = e => {
+  const t = e.target.closest('[data-text]'); if (!t) return;
+  const it = partyChat.items.find(x => x.k === t.dataset.text); if (!it) return;
+  it.tx = 1; store.set('partyChat', partyChat); renderChat();
+  textParty(`${it.text} - ${party.name} (Scrapeline)`);
+};
+$('partyPhone').value = party?.ph || store.get('partyPhone', '');
+$('partyPhone').onchange = e => {
+  const ph = e.target.value.replace(/[^\d+]/g, '').slice(0, 16); e.target.value = ph; store.set('partyPhone', ph);
+  if (party) { party.ph = ph; store.set('party', party); partySend({t: 'hi', q: 1}); }   // tell the party the new number
+};
 $('partySound').checked = partyAlerts();
 $('partySound').onchange = e => { store.set('partySound', e.target.checked); if (e.target.checked) { unlockAudio(); buzz(); setTimeout(chime, 50); } };
 $('partyList').onclick = e => {
@@ -3166,9 +3202,9 @@ $('partyList').onclick = e => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !party) return;
   if (!partyES || partyES.readyState === 2) partyListen();
-  partyTick(true);
+  partyTick(true); partyFlush();
 });
-window.addEventListener('online', () => { if (party) { partyListen(); partyTick(true); } });
+window.addEventListener('online', () => { if (party) { partyListen(); partyTick(true); partyFlush(); } });
 setInterval(() => { if (party) { partyTick(); drawParty(); if (!panels.party.hidden) renderParty(); } }, 60e3);
 function partyFromLink() {
   const code = partyCodeClean(location.hash.startsWith('#party=') ? location.hash : ''); if (!code) return;

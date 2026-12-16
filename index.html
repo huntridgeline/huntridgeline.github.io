@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scrapeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=71">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=71">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=72">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=72">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Scrapeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=71">
+<link rel="stylesheet" href="style.css?v=72">
 </head>
 <body>
 <div id="map"></div>
@@ -251,6 +251,9 @@
     <h3>Invite</h3>
     <div class="btnrow"><button id="partyInvite" class="primary">Send invite</button><button id="partyCopy">Copy invite</button></div>
     <p class="note">Party code: <b id="partyCodeTxt" class="mono"></b></p>
+    <h3>Text message backup</h3>
+    <p class="note">With no data, chat messages wait and send by themselves when you get signal. Plain texts often get through when data won't, and iPhone 14 or newer can text over satellite with no service. Add your number so your party can text you from a waiting message. Only people in this party see it.</p>
+    <input id="partyPhone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="Your cell number (optional)">
     <label class="row"><input type="checkbox" id="partyShare" checked>Share my location</label>
     <p class="note">Your phone only sends your spot while Scrapeline is open on screen. If you lock your phone, your party sees your last spot and how long ago it was.</p>
     <div class="btnrow"><button id="partyLeave" class="danger">Leave party</button></div>
@@ -308,6 +311,6 @@ if (!getComputedStyle(document.documentElement).getPropertyValue('--orange').tri
 </script>
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=71"></script>
+<script src="app.js?v=72"></script>
 </body>
 </html>

@@ -323,3 +323,6 @@ body:not(.fish) .pin.fish-pin{display:none}
 .csys{margin:2px 0;text-align:center;font-size:12px;color:var(--mute)}
 .chatin{display:flex;gap:8px;margin:6px 0}.chatin input{flex:1;margin:0}.chatin button{flex:none}
 .tbadge.unread{background:#ff4d4d;color:#fff}
+.cmsg.waiting{opacity:.85;border:1px dashed rgba(255,178,122,.7)}
+.cwait{display:block;margin-top:4px;color:#ffd23f !important}
+.ctext{margin-top:6px;padding:6px 10px;font-size:13px}
