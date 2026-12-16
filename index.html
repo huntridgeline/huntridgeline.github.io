@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scrapeline Hunt Map</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=70">
-<link rel="icon" type="image/png" href="icons/icon-192.png?v=70">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=71">
+<link rel="icon" type="image/png" href="icons/icon-192.png?v=71">
 <meta name="theme-color" content="#14201a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Scrapeline">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=70">
+<link rel="stylesheet" href="style.css?v=71">
 </head>
 <body>
 <div id="map"></div>
@@ -237,13 +237,17 @@
   </div>
   <div id="partyIn" hidden>
     <p id="partyStat" class="note"></p>
-    <ul id="partyList" class="wplist partylist"></ul>
-    <h3>Quick message</h3>
+    <h3>Chat</h3>
+    <div id="partyChat" class="chat" aria-live="polite"></div>
+    <form id="partyForm" class="chatin"><input id="partyText" type="text" maxlength="300" autocomplete="off" enterkeyhint="send" placeholder="Message your party"><button id="partySendBtn" class="primary" type="submit">Send</button></form>
     <div class="qmsgs" id="partyMsgs">
       <button data-m="On stand">On stand</button><button data-m="Deer heading your way">Deer heading your way</button>
       <button data-m="Shot fired / deer down">Deer down</button><button data-m="Need help">Need help</button>
       <button data-m="Heading out">Heading out</button><button data-m="Back at the truck">Back at the truck</button>
     </div>
+    <label class="row"><input type="checkbox" id="partySound" checked>Sound &amp; buzz for new messages</label>
+    <h3>Who's here</h3>
+    <ul id="partyList" class="wplist partylist"></ul>
     <h3>Invite</h3>
     <div class="btnrow"><button id="partyInvite" class="primary">Send invite</button><button id="partyCopy">Copy invite</button></div>
     <p class="note">Party code: <b id="partyCodeTxt" class="mono"></b></p>
@@ -304,6 +308,6 @@ if (!getComputedStyle(document.documentElement).getPropertyValue('--orange').tri
 </script>
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/maplibre-contour.min.js"></script>
-<script src="app.js?v=70"></script>
+<script src="app.js?v=71"></script>
 </body>
 </html>

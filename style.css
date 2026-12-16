@@ -315,3 +315,11 @@ body:not(.fish) .pin.fish-pin{display:none}
 /* short screens: smaller tool buttons so all ten fit above the compass */
 @media (max-height:760px){.tools{gap:6px}.tool{width:46px;height:46px;font-size:10px;padding:4px 0 3px}.tool svg{width:20px;height:20px}}
 @media (max-height:620px){.tools{gap:3px}.tool{width:38px;height:38px;font-size:9px;padding:2px 0 1px;gap:0}.tool svg{width:18px;height:18px}.tbadge{top:1px;right:1px;min-width:15px;height:15px;line-height:15px;font-size:10px}}
+.chat{max-height:38vh;min-height:90px;overflow-y:auto;background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:12px;padding:8px;margin:6px 0;display:flex;flex-direction:column;gap:6px}
+.cmsg{align-self:flex-start;max-width:85%;background:rgba(255,255,255,.08);border-radius:12px 12px 12px 4px;padding:6px 10px}
+.cmsg.mine{align-self:flex-end;background:rgba(255,106,19,.22);border-radius:12px 12px 4px 12px}
+.cmsg small{display:block;font-size:11px;color:var(--mute);margin-bottom:2px}.cmsg span{white-space:pre-wrap;word-break:break-word}
+.cmsg [data-retry]{cursor:pointer}.cfail{color:#ff8a7a;font-weight:700}
+.csys{margin:2px 0;text-align:center;font-size:12px;color:var(--mute)}
+.chatin{display:flex;gap:8px;margin:6px 0}.chatin input{flex:1;margin:0}.chatin button{flex:none}
+.tbadge.unread{background:#ff4d4d;color:#fff}

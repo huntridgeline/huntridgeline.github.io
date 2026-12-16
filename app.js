@@ -359,7 +359,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 70;
+const APP_VERSION = 71;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 let pubLots = null, pubParcels = null, stateLand = [], pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
@@ -2934,6 +2934,47 @@ let partyId = store.get('partyId', '');
 if (!partyId) { partyId = [...crypto.getRandomValues(new Uint8Array(8))].map(x => B32[x & 31]).join(''); store.set('partyId', partyId); }
 const partyMembers = new Map();   // id -> {n, c, a, ts, m, mts}
 const partySeen = new Set();
+// chat: everyone's messages (typed or quick), kept on this phone for the current party
+let partyChat = store.get('partyChat', {code: '', items: []}), partyUnread = 0;
+function chatAdd(it) {
+  if (!party) return;
+  if (partyChat.code !== party.code) partyChat = {code: party.code, items: []};
+  if (partyChat.items.some(x => x.k === it.k)) return;
+  partyChat.items.push(it); partyChat.items.sort((a, b) => a.ts - b.ts);
+  if (partyChat.items.length > 150) partyChat.items.splice(0, partyChat.items.length - 150);
+  store.set('partyChat', partyChat);
+  if (!it.me && !it.sys && panels.party.hidden && Date.now() - it.ts < 10 * 60e3) partyUnread++;
+  renderChat(); drawParty();
+}
+function renderChat() {
+  const box = $('partyChat'); if (!box) return;
+  const items = party && partyChat.code === party.code ? partyChat.items : [];
+  const tm = ts => new Date(ts).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  box.innerHTML = items.length ? items.map(x => x.sys ? `<p class="csys">${esc(x.text)} · ${tm(x.ts)}</p>`
+    : `<div class="cmsg${x.me ? ' mine' : ''}"><small><b style="color:${x.me ? '#ffb27a' : x.col}">${esc(x.me ? 'You' : x.from)}</b> · ${tm(x.ts)}${x.fail ? ' · <span class="cfail">not sent, tap to retry</span>' : ''}</small><span${x.fail ? ` data-retry="${esc(x.k)}"` : ''}>${esc(x.text)}</span></div>`).join('')
+    : '<p class="csys">No messages yet. Say hi to your party.</p>';
+  box.scrollTop = box.scrollHeight;
+}
+// Feel and hear a message. iPhone web apps can't use the vibrate command; flipping a hidden switch gives a
+// small tap you can feel on iPhones with iOS 18 or newer. A short two-note sound plays as well.
+const hapticSw = (() => { const l = document.createElement('label'); l.setAttribute('aria-hidden', 'true');
+  l.style.cssText = 'position:fixed;left:-200px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+  const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1; l.appendChild(i); document.body.appendChild(l); return l; })();
+function buzz(times = 1) {
+  if (navigator.vibrate) { navigator.vibrate(times > 1 ? [180, 120, 180] : 120); return; }
+  for (let k = 0; k < times; k++) setTimeout(() => { try { hapticSw.click(); } catch {} }, k * 160);
+}
+let audioCtx = null;
+const unlockAudio = () => { try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch {} };
+document.addEventListener('pointerdown', unlockAudio, {passive: true});
+function chime() {
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const t0 = audioCtx.currentTime;
+  [[880, 0], [1175, 0.14]].forEach(([f, d]) => { const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = f; o.type = 'sine';
+    g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(0.25, t0 + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.18);
+    o.connect(g).connect(audioCtx.destination); o.start(t0 + d); o.stop(t0 + d + 0.2); });
+}
+const partyAlerts = () => store.get('partySound', true);
 let partyKey = null, partyTopic = '', partyES = null, partyLast = {c: null, ts: 0}, partyStatus = '', partyReady = null;
 const partyCodeFmt = c => c.match(/.{1,5}/g).join('-');
 const partyCodeClean = t => { const m = String(t || '').match(/party=([a-z0-9-]+)/i); const c = (m ? m[1] : String(t || '')).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -2980,17 +3021,21 @@ function partyGot(o, relayId, relayTime) {
   const ts = relayTime ? relayTime * 1000 : o.ts, fresh = Date.now() - ts < 10 * 60e3;
   const m = partyMembers.get(o.i) || {n: o.n, ts: 0};
   m.n = String(o.n || 'Hunter').slice(0, 20);
-  if (o.t === 'bye') { partyMembers.delete(o.i); if (fresh) toast(`${m.n} left the party`); drawParty(); renderParty(); return; }
+  if (o.t === 'bye') { partyMembers.delete(o.i); chatAdd({k: relayId, sys: 1, text: `${m.n} left the party`, ts}); if (fresh) toast(`${m.n} left the party`); drawParty(); renderParty(); return; }
   if (o.t === 'pos' && Array.isArray(o.c) && ts >= (m.ts || 0)) { m.c = o.c; m.a = o.a; m.ts = ts; }
-  if (o.t === 'msg') { m.m = String(o.m || '').slice(0, 60); m.mts = ts; if (fresh) { toast(`💬 ${m.n}: ${m.m}`, 6000); navigator.vibrate?.([200, 100, 200]); } }
-  if (o.t === 'hi') { if (fresh && !partyMembers.has(o.i)) toast(`${m.n} joined the party`); if (fresh && Date.now() - partyLast.ts > 60e3) partyTick(true); }
+  if (o.t === 'msg') {
+    const text = String(o.m || '').slice(0, 300); m.m = text.slice(0, 60); m.mts = ts;
+    chatAdd({k: relayId, from: m.n, col: partyColor(o.i), text, ts});
+    if (fresh) { if (panels.party.hidden) toast(`💬 ${m.n}: ${m.m}`, 6000); if (partyAlerts()) { buzz(2); chime(); } }
+  }
+  if (o.t === 'hi') { if (!partyMembers.has(o.i)) chatAdd({k: relayId, sys: 1, text: `${m.n} joined the party`, ts}); if (fresh && !partyMembers.has(o.i)) toast(`${m.n} joined the party`); if (fresh && Date.now() - partyLast.ts > 60e3) partyTick(true); }
   m.seen = Math.max(m.seen || 0, ts);
   partyMembers.set(o.i, m); drawParty(); renderParty();
 }
 function partyListen() {
   partyES?.close(); partyES = null;
   if (!party || !partyTopic || offline) return;
-  const es = partyES = new EventSource(`${PARTY_RELAY}${partyTopic}/sse?since=2h`);
+  const es = partyES = new EventSource(`${PARTY_RELAY}${partyTopic}/sse?since=12h`);
   const on = async ev => { let d; try { d = JSON.parse(ev.data); } catch { return; } if (d.event && d.event !== 'message') return; if (!d.message) return; partyGot(await partyOpen(d.message), d.id, d.time); };
   es.onmessage = on;
   es.onopen = () => { if (/^Reconnect|^No service/.test(partyStatus)) { partyStatus = ''; renderParty(); } };
@@ -2999,6 +3044,7 @@ function partyListen() {
 async function partyEnter(code, name, isNew) {
   party = {code, name, paused: false}; store.set('party', party); store.set('partyName', name);
   partyMembers.clear(); partySeen.clear(); partyLast = {c: null, ts: 0};
+  if (partyChat.code !== code) { partyChat = {code, items: []}; store.set('partyChat', partyChat); } partyUnread = 0;
   partyReady = partySetup(code); await partyReady;
   partyListen(); startLocation();
   partySend({t: 'hi'}); setTimeout(() => partyTick(true), 1500);
@@ -3032,7 +3078,8 @@ function partyLayer(fc) {
 }
 function drawParty() {
   const n = [...partyMembers.values()].filter(m => m.c && Date.now() - m.ts < 6 * 3600e3).length;
-  $('partyBadge').hidden = !party || !n; $('partyBadge').textContent = n;
+  const b = $('partyBadge'); b.classList.toggle('unread', !!partyUnread);
+  b.hidden = !party || !(n || partyUnread); b.textContent = partyUnread || n;
   $('btnParty').setAttribute('aria-pressed', !!party);
   const feats = party ? [...partyMembers.entries()].filter(([, m]) => m.c && Date.now() - m.ts < 6 * 3600e3).map(([id, m]) => ({type: 'Feature', geometry: {type: 'Point', coordinates: m.c},
     properties: {id, n: m.n, age: Date.now() - m.ts < 90e3 ? '' : ago(m.ts), stale: Date.now() - m.ts > 10 * 60e3, col: partyColor(id), a: Math.min(m.a || 0, 300)}})) : [];
@@ -3062,6 +3109,7 @@ function renderParty() {
   if (!inP) { $('partyName').value ||= store.get('partyName', ''); drawParty(); return; }
   $('partyCodeTxt').textContent = partyCodeFmt(party.code);
   $('partyShare').checked = !party.paused;
+  renderChat();
   const list = [...partyMembers.entries()].filter(([, m]) => m.c || m.m).sort((a, b) => (b[1].seen || 0) - (a[1].seen || 0));
   $('partyStat').textContent = partyStatus || (list.length ? `${list.length} other ${list.length === 1 ? 'hunter' : 'hunters'} in your party.` : 'Nobody else yet. Send the invite to your buddies.');
   $('partyList').innerHTML = `<li data-me="1"><span class="pdot" style="background:#2f8cff"></span><span><b>${esc(party.name)} (you)</b><small>${party.paused ? 'Not sharing your location' : !me ? 'Waiting for GPS…' : 'Sharing your spot'}</small></span></li>` +
@@ -3072,7 +3120,7 @@ async function partyInviteText() {
   const link = `https://scrapeline.github.io/#party=${partyCodeFmt(party.code)}`;
   return `Join my hunting party on Scrapeline so we can see each other on the map.\n\nIn the Scrapeline app: tap Party, then Paste invite (copy this whole message first).\nParty code: ${partyCodeFmt(party.code)}\n\nNo app yet? Open ${link}`;
 }
-$('btnParty').onclick = () => { renderParty(); openPanel('party'); };
+$('btnParty').onclick = () => { partyUnread = 0; renderParty(); openPanel('party'); renderChat(); };
 $('partyStart').onclick = () => {
   const name = $('partyName').value.trim(); if (!name) { $('partyName').focus(); return toast('Type your name first'); }
   partyEnter([...crypto.getRandomValues(new Uint8Array(20))].map(x => B32[x & 31]).join(''), name, true);
@@ -3098,7 +3146,18 @@ $('partyCopy').onclick = async () => navigator.clipboard.writeText(await partyIn
 $('partyShare').onchange = e => { party.paused = !e.target.checked; store.set('party', party); if (!party.paused) partyTick(true); renderParty(); };
 $('partyLeave').onclick = () => { if ($('partyLeave').dataset.sure) { delete $('partyLeave').dataset.sure; $('partyLeave').textContent = 'Leave party'; partyLeave(); }
   else { $('partyLeave').dataset.sure = 1; $('partyLeave').textContent = 'Tap again to leave'; setTimeout(() => { delete $('partyLeave').dataset.sure; $('partyLeave').textContent = 'Leave party'; }, 4000); } };
-$('partyMsgs').onclick = async e => { const b = e.target.closest('button[data-m]'); if (!b) return; if (await partySend({t: 'msg', m: b.dataset.m})) toast(`Sent: ${b.dataset.m}`); };
+async function partySay(text, k) {
+  text = String(text || '').trim().slice(0, 300); if (!text || !party) return;
+  const it = partyChat.items.find(x => x.k === k) || {k: 'me' + Date.now(), me: 1, text, ts: Date.now()};
+  if (!k) chatAdd(it);
+  it.fail = 0; renderChat();
+  if (await partySend({t: 'msg', m: text})) { buzz(); } else { it.fail = 1; store.set('partyChat', partyChat); renderChat(); }
+}
+$('partyMsgs').onclick = e => { const b = e.target.closest('button[data-m]'); if (b) partySay(b.dataset.m); };
+$('partyForm').onsubmit = e => { e.preventDefault(); const t = $('partyText').value; if (!t.trim()) return; $('partyText').value = ''; partySay(t); };
+$('partyChat').onclick = e => { const r = e.target.closest('[data-retry]'); if (r) { const it = partyChat.items.find(x => x.k === r.dataset.retry); if (it) partySay(it.text, it.k); } };
+$('partySound').checked = partyAlerts();
+$('partySound').onchange = e => { store.set('partySound', e.target.checked); if (e.target.checked) { unlockAudio(); buzz(); setTimeout(chime, 50); } };
 $('partyList').onclick = e => {
   const li = e.target.closest('li[data-id]'); if (!li) return; const m = partyMembers.get(li.dataset.id); if (!m?.c) return;
   if (matchMedia('(max-width:600px)').matches) panels.party.hidden = true;
