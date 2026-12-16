@@ -359,7 +359,7 @@ const COUNTY_SERVICES = [
   {name:'Washington County', url:'https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers2/MapServer',
     alt:['https://gis.washingtoncountyny.gov/arcgis/rest/services/Layers/MapServer'], test:[-73.43, 43.13], status:'Connecting…'}
 ];
-const APP_VERSION = 72;
+const APP_VERSION = 73;
 let nysStatus = 'not checked yet (zoom in close)';
 const countyUrls = () => COUNTY_SERVICES.filter(c => c.mode === 'query').map(c => `${c.url}/${c.qlayer}`);
 let pubLots = null, pubParcels = null, stateLand = [], pubLotsP = null, pubStatus = 'not loaded yet';   // public hunting land icons (see below)
@@ -3162,15 +3162,17 @@ async function partySay(text) {
   chatAdd(it); buzz();
   partyFlush();
 }
-let partyFlushing = false;
+let partyFlushing = false, partyFlushAgain = false;
 async function partyFlush() {
-  if (partyFlushing || !party) return; partyFlushing = true;
+  if (!party) return;
+  if (partyFlushing) { partyFlushAgain = true; return; }   // a message typed while sending goes right after
+  partyFlushing = true; partyFlushAgain = false;
   try {
     for (const it of partyChat.items.filter(x => x.me && x.q)) {
       if (!await partySend({t: 'msg', m: it.text, mts: it.ts})) break;   // still no signal: try again later, in order
       it.q = 0; store.set('partyChat', partyChat); renderChat();
     }
-  } finally { partyFlushing = false; store.set('partyChat', partyChat); renderChat(); }
+  } finally { partyFlushing = false; store.set('partyChat', partyChat); renderChat(); if (partyFlushAgain) partyFlush(); }
 }
 setInterval(() => { if (party && partyChat.items.some(x => x.me && x.q)) partyFlush(); }, 20e3);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
